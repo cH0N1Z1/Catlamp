@@ -12,6 +12,7 @@ import { createPaperAnimals } from './paperAnimals.js';
 import { createPeerCats } from './peers.js';
 import { setupMusic } from './music.js';
 import { setupVideo } from './tv.js';
+import { setupFireworks } from './fireworks.js';
 import { setupEditor, loadModels, layout, savedDecor } from './editor.js';
 import { buildFurniture } from './furniture.js';
 
@@ -439,7 +440,7 @@ let animals = null;
 let peers = null;
 let furniture = null;
 let effects = null;
-let studyApi = null, roomState = null, selfId = null, musicCtl = null, videoCtl = null;
+let studyApi = null, roomState = null, selfId = null, musicCtl = null, videoCtl = null, fireworks = null;
 
 const orbit = {
   theta: rad(38), phi: rad(58), zoom: 1.0,
@@ -967,6 +968,8 @@ function setupInput() {
     orbit.tPhi = clamp(orbit.tPhi + rad(6), rad(16), rad(84));
     } else if (key === 'r') {
       resetView();
+    } else if (key === 'f' && !editor.active) {
+      fireworks?.trigger();
     } else if (key === 'h') {
       hintEl.style.display = hintEl.style.display === 'none' ? '' : 'none';
     }
@@ -1231,6 +1234,63 @@ function toggleVideoByTv() {
   const fail = (e) => showHint((e && e.message) || '操作失败');
   if (st.playing) studyApi.actVideo('pause', {}).then(done('已暂停')).catch(fail);
   else studyApi.actVideo('play', {}).then(done('开始播放')).catch(fail);
+}
+
+/* Screen-space rectangle of the diorama: fireworks stay in the sky outside it. */
+const SKY_ROOM_CORNERS = [
+  [-6.32, -0.3, -5.35], [6.02, -0.3, -5.35], [6.02, -0.3, 5.02], [-6.32, -0.3, 5.02],
+  [-6.32, 7.02, -5.35], [6.02, 7.02, -5.35], [-6.32, 7.02, 5.02],
+];
+const skyProj = new THREE.Vector3();
+function convexHull(points) {
+  const pts = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+  if (pts.length <= 2) return pts;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [];
+  for (const pt of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 0) lower.pop();
+    lower.push(pt);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const pt = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 0) upper.pop();
+    upper.push(pt);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+/* Screen-space silhouette of the diorama: fireworks stay in the sky outside it. */
+function roomScreenHull() {
+  if (!camera) return null;
+  camera.updateMatrixWorld();
+  const rect = canvas.getBoundingClientRect();
+  const pts = [];
+  for (const [x, y, z] of SKY_ROOM_CORNERS) {
+    skyProj.set(x, y, z).project(camera);
+    pts.push({
+      x: rect.left + ((skyProj.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - skyProj.y) / 2) * rect.height,
+    });
+  }
+  return convexHull(pts);
+}
+function roomScreenBounds() {
+  const hull = roomScreenHull();
+  if (!hull || !hull.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const pt of hull) {
+    if (pt.x < x0) x0 = pt.x;
+    if (pt.x > x1) x1 = pt.x;
+    if (pt.y < y0) y0 = pt.y;
+    if (pt.y > y1) y1 = pt.y;
+  }
+  return { x0, y0, x1, y1 };
+}
+
+function launchSkyFireworkAt(cx, cy) {
+  return fireworks ? fireworks.launchAt(cx, cy, { sync: true }) : null;
 }
 
 const tvCorner = new THREE.Vector3();
@@ -1560,8 +1620,10 @@ function handleTapAt(cx,cy) {
   }
   if(hit.type==='floor'||hit.type==='rug'){
     if(Math.abs(hit.x)<=5.9 && Math.abs(hit.z)<=4.95) walkSelectedTo(hit.x,hit.z);
+    else launchSkyFireworkAt(cx, cy);
     return;
   }
+  if(hit.type==='none'){ launchSkyFireworkAt(cx, cy); return; }
   if(hit.type!=='furniture')return;
   const part=furniture.getItem(hit.id).userData;
   const id=part.type==='deskDecor'?part.owner:hit.id;
@@ -1856,6 +1918,7 @@ function init() {
     },
     onMusic(music) { syncRoomMusic(music); },
     onVideo(video) { syncRoomVideo(video); },
+    onFirework(data) { fireworks?.launchRemote(data); },
     onChat(m) { peers?.showBubble(m.pid, m.text, m.pid === selfId); },
     onPresence(pid, presence) { if (peers?.updatePresence(pid, presence)) dirty = true; },
     onInteract(evt) { applyInteract(evt); },
@@ -1877,6 +1940,15 @@ function init() {
     act: (action, data) => studyApi.actVideo(action, data),
   });
   videoCtl.apply(roomState?.video ?? null);
+  fireworks = setupFireworks({
+    getRoomHull: roomScreenHull,
+    broadcast: (evt) => {
+      if (!roomState) return; // solo room: local fireworks only
+      try { studyApi?.actFirework?.(evt)?.catch?.(() => {}); } catch (_) { /* noop */ }
+    },
+  });
+  const fireworkBtn = document.getElementById('fireworks');
+  if (fireworkBtn) fireworkBtn.onclick = () => fireworks?.trigger();
 
   let lastPresence = null, lastPresenceAt = 0;
   function reportSelf(now) {
@@ -2026,6 +2098,22 @@ window.__scene = {
   },
   getVideo() {
     return videoCtl ? videoCtl.state : null;
+  },
+  getFireworks() {
+    return fireworks ? fireworks.state : null;
+  },
+  setFireworkAuto(on) {
+    fireworks?.setAuto(on);
+    return !!fireworks;
+  },
+  launchFirework(kind) {
+    return fireworks ? fireworks.launchLocal(kind) : null;
+  },
+  skyRoomBounds() {
+    return roomScreenBounds();
+  },
+  skyRoomHull() {
+    return roomScreenHull();
   },
   getEffects() {
     return effects ? effects.debug() : null;

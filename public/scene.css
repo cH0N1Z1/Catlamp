@@ -431,6 +431,19 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 #auth-feedback.err { color: #973d2a; }
 #nickname[readonly] { background: #f3eee0; color: var(--green); font-weight: 600; }
 
+/* Pixel fireworks canvas (sky areas around the room) + HUD button */
+#fx-canvas {
+  position: fixed; left: 0; top: 0; z-index: 3;
+  pointer-events: none; user-select: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+#fireworks { color: var(--green); padding: 13px 14px; display: inline-flex; align-items: center; }
+#fireworks svg { width: 22px; height: 22px; display: block; }
+@media (max-width: 620px) {
+  #fireworks { padding: 12px 11px; }
+}
+
 /* Room TV: panel + DOM screen overlay projected onto the 3D television */
 #tv-screen {
   position: fixed; left: 0; top: 0; width: 960px; height: 540px;

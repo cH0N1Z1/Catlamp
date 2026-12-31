@@ -244,6 +244,27 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     await waitUntil("__scene.getVideo().listLength === 0 && __scene.getVideo().title === '' && __scene.getVideo().frameHidden", "清空放映单后电视待机");
     check("清空放映单后双方回到待机", await other("return __scene.getVideo().listLength === 0 && __scene.getVideo().playing === false"));
     await run("$('video').querySelector('.close').click()");
+    // Pixel fireworks in the empty sky: HUD button and F key launch, shapes sync.
+    await evalJs("__scene.setFireworkAuto(false)");
+    await other("__scene.setFireworkAuto(false)");
+    await sleep(150);
+    check("烟花画布覆盖全屏且不挡操作", await evalJs("(() => { const c = document.getElementById('fx-canvas'); if (!c) return false; const r = c.getBoundingClientRect(); return r.width === innerWidth && r.height === innerHeight && getComputedStyle(c).pointerEvents === 'none' && !!document.getElementById('fireworks'); })()"));
+    const fwBefore = await run("return __scene.getFireworks().launched");
+    const fwRemoteBefore = await other("return __scene.getFireworks().remote");
+    await run("document.getElementById('fireworks').click()");
+    await waitUntil(`__scene.getFireworks().launched > ${fwBefore} && __scene.getFireworks().active > 0`, "点击烟花按钮放烟花");
+    const fwKind = await run("return __scene.getFireworks().lastKind");
+    for (let i = 0; i < 60 && !(await other(`return __scene.getFireworks().remote > ${fwRemoteBefore} && __scene.getFireworks().active > 0`)); i++) await sleep(100);
+    check("烟花的形状同步给同房间的人", await other(`return __scene.getFireworks().remote > ${fwRemoteBefore} && __scene.getFireworks().lastKind === ${JSON.stringify(fwKind)}`));
+    await sleep(200);
+    const fwBeforeKey = await run("return __scene.getFireworks().launched");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f' }))");
+    await waitUntil(`__scene.getFireworks().launched > ${fwBeforeKey}`, "按 F 键也能放烟花");
+    check("按 F 键放烟花", true);
+    await sleep(250);
+    await evalJs("__scene.launchFirework('heart')");
+    await sleep(420);
+    await shot('fireworks.png');
     await other("$('message').value = '<b>123</b>'; $('send').requestSubmit()");
     await waitUntil("document.querySelector('#messages').innerText.includes('<b>123</b>')", "聊天按纯文本显示");
     await run("$('start').click()");

@@ -50,6 +50,7 @@ const PRESENCE_MIN_MS = 60;
 const INTERACT_MIN_MS = 120;
 const MUSIC_MIN_MS = 500;
 const VIDEO_MIN_MS = 500;
+const FIREWORK_MIN_MS = 140;
 const MAX_MUSIC_URL = 500;
 const MAX_VIDEO_ITEMS = 30;
 const DATA_DIR = process.env.CATLAMP_DATA || path.join(ROOT, "data");
@@ -91,6 +92,7 @@ const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_MAX_ATTEMPTS = 20;
 const USERNAME_RE = /^[A-Za-z0-9_\u4e00-\u9fa5]{2,16}$/;
 const POSES = new Set(["walk", "idle", "sit", "loaf", "sleep", "jump"]);
+const FIREWORK_KINDS = new Set(["burst", "ring", "double", "willow", "heart", "paw", "digits"]);
 
 const THEMES = {
   rain: { label: "薄荷听雨" },
@@ -631,6 +633,13 @@ function broadcastVideo(room) {
   }
 }
 
+/* Fireworks are ephemeral: relay the burst to everyone except its sender. */
+function broadcastFirework(room, payload, exceptPid) {
+  for (const p of room.players.values()) {
+    if (p.res && p.id !== exceptPid) sseWrite(p.res, "firework", payload);
+  }
+}
+
 function deleteRoomIfEmpty(room) {
   if (room.players.size > 0) return false;
   // disband: the chat history of this session is intentionally dropped
@@ -1042,7 +1051,7 @@ async function handleEnter(req, res) {
     focusing: false, focusSince: 0, focusUntil: 0, joinedAt: now,
     lastSeenAt: now, graceMs: 0,
     lastChatAt: 0, connected: false, res: null,
-    presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0, lastVideoAt: 0,
+    presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0, lastVideoAt: 0, lastFireworkAt: 0,
     pendingTimer: null, disconnectTimer: null,
   };
   room.players.set(pid, player);
@@ -1459,6 +1468,20 @@ async function handleAction(req, res) {
     }
 
     return fail(res, 400, "BAD_ACTION", "不支持的电视操作");
+  }
+  if (type === "firework") {
+    const now = Date.now();
+    if (now - player.lastFireworkAt < FIREWORK_MIN_MS) {
+      return sendJson(res, 200, { ok: true, throttled: true });
+    }
+    player.lastFireworkAt = now;
+    const kind = FIREWORK_KINDS.has(body.kind) ? body.kind : "burst";
+    const rawSeed = Number(body.seed);
+    const seed = Number.isFinite(rawSeed) ? (Math.trunc(rawSeed) >>> 0) : ((Math.random() * 0xffffffff) >>> 0);
+    const x = finiteIn(body.x, 0, 1);
+    const y = finiteIn(body.y, 0, 1);
+    broadcastFirework(room, { pid: player.id, name: player.name, kind, seed, x, y }, player.id);
+    return sendJson(res, 200, { ok: true });
   }
   if (type === "leave") {
     removePlayer(room, player.id, "leave");

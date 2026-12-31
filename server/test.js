@@ -362,6 +362,25 @@ async function run() {
   await sB.waitFor((e) => e.event === "video" && e.data.video?.list?.length === 0, "B sees cleared video list");
   console.log("PASS room TV: add / embed parse / rate limit / play / pause / seek / next / prev / remove / clear");
 
+  /* room fireworks: ephemeral bursts relayed to everyone except the sender */
+  sA.clear(); sB.clear();
+  const fw = await act(A, "firework", { kind: "paw", seed: 12345, x: 0.25, y: 0.3 });
+  must(fw.status === 200 && fw.data.ok === true, "firework accepted");
+  const fwEv = await sB.waitFor((e) => e.event === "firework", "B receives firework");
+  must(fwEv.data.pid === A.pid && fwEv.data.name === "小A" && fwEv.data.kind === "paw" && fwEv.data.seed === 12345, "firework payload");
+  must(Math.abs(fwEv.data.x - 0.25) < 1e-6 && Math.abs(fwEv.data.y - 0.3) < 1e-6, "firework normalized coords");
+  const fwFast = await act(A, "firework", { kind: "heart" });
+  must(fwFast.status === 200 && fwFast.data.throttled === true, "firework rate throttled");
+  await sleep(220);
+  sB.clear();
+  const fwOdd = await act(A, "firework", { kind: "not-a-kind", x: 9, y: -4, seed: "abc" });
+  must(fwOdd.status === 200 && fwOdd.data.ok === true, "firework accepts odd payload");
+  const fwEv2 = await sB.waitFor((e) => e.event === "firework", "B receives sanitized firework");
+  must(fwEv2.data.kind === "burst" && fwEv2.data.x === 1 && fwEv2.data.y === 0 && Number.isFinite(fwEv2.data.seed), "firework fields sanitized");
+  await sleep(80);
+  must(!sA.events.some((e) => e.event === "firework"), "sender gets no firework echo");
+  console.log("PASS room fireworks: relay to others / throttle / sanitize");
+
   /* moderation: whole message replaced with a blessing */
   await sleep(360);
   const bad = await act(A, "chat", { text: "傻逼测试" });

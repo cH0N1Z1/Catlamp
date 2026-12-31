@@ -15,12 +15,12 @@ function save(area, key, data) {
   catch { el('storage-note').textContent = '浏览器存储不可用，刷新后可能丢失记录。'; }
 }
 
-export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf }) {
+export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onFirework, onSelf }) {
   let timer = read('sessionStorage', timerKey, idle(25));
   let records = read('localStorage', recordsKey, []);
   let today = day(Date.now());
   let focusMinutes = read('localStorage', 'lamp.minutes', 25);
-  const lobby = createLobby({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf,
+  const lobby = createLobby({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onFirework, onSelf,
     focusEnd: () => timer.rest ? 0 : timer.end,
   });
 
@@ -191,6 +191,7 @@ export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, 
     reportInteract: lobby.reportInteract,
     actMusic: lobby.actMusic,
     actVideo: lobby.actVideo,
+    actFirework: lobby.actFirework,
     openSheet,
     focusInfo: () => ({
       rest: !!timer.rest,

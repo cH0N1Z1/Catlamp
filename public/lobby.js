@@ -17,7 +17,7 @@ async function request(url, data) {
   return result;
 }
 
-export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf }) {
+export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onFirework, onSelf }) {
   let stream, credentials, room, busy = false;
   let syncChain = Promise.resolve();
   let pendingPresence = null, presenceTimer = 0, lastPresenceSent = 0, lastInteractSent = 0;
@@ -315,6 +315,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     on('interact', data => onInteract?.(data));
     on('music', data => onMusic?.(data.music));
     on('video', data => onVideo?.(data.video));
+    on('firework', data => onFirework?.(data));
     on('bye', async () => {
       if (stream !== source) return;
       const mine = credentials;
@@ -425,6 +426,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
   })();
   const actMusic = (action, data = {}) => act('music', { action, ...data });
   const actVideo = (action, data = {}) => act('video', { action, ...data });
+  const actFirework = (data = {}) => act('firework', data);
 
   return {
     syncFocus,
@@ -432,6 +434,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     reportInteract,
     actMusic,
     actVideo,
+    actFirework,
     open() {
       el('unread').hidden = true;
       if (!credentials) {
