@@ -393,6 +393,55 @@ async function main() {
     check("床侧保留整个猫身的空间", bedside.arrived && bedside.clearance >= 0.616 && Math.abs(bedside.z+2.5)<0.2, JSON.stringify(bedside));
     await sleep(200);
     await shot("scene-cat-bedside.png");
+
+    /* 像素动作按钮：手动切换姿势、再点恢复自动；长时间不动才自动趴睡并冒 Zzz */
+    check("小猫动作按钮栏", (await evalJs("document.querySelectorAll('#pet-bar .pet-btn').length")) === 5);
+    await evalJs("document.querySelector('#pet-bar .pet-btn[data-pose=\"sleep\"]').click()");
+    await waitUntil("__scene.getAnimals().states[0].pose === 'sleep'", "点击睡觉按钮切到睡姿");
+    await waitUntil("__scene.getEffects().zzz > 0 && __scene.getEffects().spawnedZzz >= 2", "睡觉时冒出大小不一的 Zzz");
+    const zzzInfo = await evalJs("__scene.getEffects()");
+    check("睡觉冒大小不一的 Zzz", zzzInfo.zzz > 0 && zzzInfo.spawnedZzz >= 2, JSON.stringify(zzzInfo));
+    await evalJs("document.querySelector('#pet-bar .pet-btn[data-pose=\"sleep\"]').click()");
+    await sleep(220);
+    const autoBack = await evalJs("__scene.getAnimals().states[0]");
+    check("再点一次恢复自动姿势（先站着）", autoBack.manualPose === null && autoBack.pose === 'idle', JSON.stringify({ pose: autoBack.pose, manualPose: autoBack.manualPose }));
+    await evalJs("__scene.advanceCatIdle(30)");
+    await sleep(280);
+    check("闲置 30 秒仍站着", await evalJs("__scene.getAnimals().states[0].pose === 'idle'"));
+    await evalJs("__scene.advanceCatIdle(35)");
+    await waitUntil("__scene.getAnimals().states[0].pose === 'loaf'", "闲置久了先趴下");
+    await evalJs("__scene.advanceCatIdle(35)");
+    await waitUntil("__scene.getAnimals().states[0].pose === 'sleep'", "闲置很久才睡着");
+
+    /* WASD 直接操控 + 家具碰撞体积 + 空格跳跃 */
+    await evalJs("__scene.setView(0, 58, 1); __scene.setCatPose(null)");
+    await sleep(200);
+    const beforeKeys = await evalJs("__scene.getAnimals().states[0]");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))");
+    await sleep(420);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'a' }))");
+    await sleep(180);
+    const intoBed = await evalJs("(() => { const s=__scene.getAnimals().states[0]; const bed=__scene.getFurniture().items.find(f=>f.id==='bed'); return { x:s.x, z:s.z, moving:s.moving, gap: s.x - bed.x - 1.58, blocked: __scene.isBlocked(s.x, s.z) }; })()");
+    check("家具碰撞挡住 WASD（贴床边走不进去）", !intoBed.blocked && intoBed.gap >= 0.58 && Math.abs(intoBed.x - beforeKeys.x) < 0.12, JSON.stringify({ before: [beforeKeys.x, beforeKeys.z], intoBed }));
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd' }))");
+    await sleep(320);
+    const walking = await evalJs("__scene.getAnimals().states[0]");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd' }))");
+    await sleep(220);
+    const stopped = await evalJs("__scene.getAnimals().states[0]");
+    check("WASD 操控行走", walking.moving === true && walking.pose === 'walk' && walking.x > beforeKeys.x + 0.3 && stopped.moving === false, JSON.stringify({ walking: [walking.x, walking.pose, walking.moving], stopped: [stopped.x, stopped.moving] }));
+    await evalJs("__scene.moveAnimal('cat', -2.63, -2.5)");
+    await waitUntil("(() => { const s=__scene.getAnimals().states[0]; return !s.moving && Math.abs(s.z + 2.5) < 0.2 && s.x > -2.6; })()", "回到床边");
+    await sleep(200);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
+    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getInteraction().climbBusy && __scene.getAnimals().states[0].y > 1.0", "空格跳上床", 8000);
+    check("空格蹦上最近的家具", true);
+    await sleep(250);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
+    await waitUntil("!__scene.getInteraction().perched.cat && !__scene.getInteraction().climbBusy && !__scene.getAnimals().states[0].moving && Math.abs(__scene.getAnimals().states[0].y - __scene.getAnimals().states[0].floorY) < 0.05", "空格从家具上跳下来", 8000);
+    check("空格从家具跳回地面", true);
+    await evalJs("__scene.setView(38, 58, 1)");
+
     /* 真实鼠标拖动旋转 */
     const beforeDrag = await evalJs("window.__scene.getView()");
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 720, y: 500, button: "left", buttons: 1, clickCount: 1 });

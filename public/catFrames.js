@@ -118,9 +118,13 @@ export function catAtlas() {
   return canvas;
 }
 
-export function catPose(idle, seat) {
+export function catPose(idle, seat, manual = null) {
+  if (manual) return manual;
   if (seat==='bed' || seat==='cushion') return idle<3?'loaf':'sleep';
   if (seat) return idle<8?'sit':idle<15?'loaf':'sleep';
-  const cycle=idle%38;
-  return cycle<4?'idle':cycle<9?'sit':cycle<16?'loaf':cycle<33?'sleep':'loaf';
+  // On the floor the cat stays awake and standing for a long while; only dozes
+  // off when it has been left alone for a long time.
+  if (idle<60) return 'idle';
+  if (idle<90) return 'loaf';
+  return 'sleep';
 }

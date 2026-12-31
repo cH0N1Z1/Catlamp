@@ -41,11 +41,51 @@ export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, 
   window.addEventListener('keydown', e => { if (e.key === 'Escape') openSheet(null); });
   el('scene').addEventListener('pointerdown', () => openSheet(null));
 
+  /* Pixel play / pause glyphs for the icon-only start button. */
+  const pixelSvg = (rows) => {
+    let rects = '';
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === '#') rects += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+      }
+    });
+    return `<svg viewBox="0 0 ${rows[0].length} ${rows.length}" width="20" height="20" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">${rects}</svg>`;
+  };
+  const ICON_PLAY = pixelSvg([
+    "............",
+    "..##........",
+    "..####......",
+    "..######....",
+    "..########..",
+    "..########..",
+    "..########..",
+    "..######....",
+    "..####......",
+    "..##........",
+    "............",
+    "............",
+  ]);
+  const ICON_PAUSE = pixelSvg([
+    "............",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "..###..###..",
+    "............",
+    "............",
+  ]);
+
   function renderRecords() {
     const list = records.filter(r => day(r.end) === today);
     const minutes = list.reduce((sum, r) => sum + r.minutes, 0);
     el('total').textContent = list.length + ' 轮 · ' + minutes + ' 分钟';
-    el('summary').textContent = '今日 ' + minutes + ' 分钟';
+    el('summary').textContent = '✦ ' + minutes;
+    el('summary').title = '今日专注 ' + minutes + ' 分钟';
     el('log').replaceChildren(...list.map(r => {
       const row = document.createElement('div');
       row.className = 'row';
@@ -89,7 +129,13 @@ export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, 
   function update() {
     const mode = timer.rest ? '休息' : '专注';
     const paused = !timer.end && timer.left < timer.minutes * 60000;
-    el('start').textContent = timer.end ? '暂停' + mode : (paused ? '继续' : '开始') + mode;
+    const start = el('start');
+    start.dataset.state = timer.end ? 'running' : (paused ? 'paused' : 'idle');
+    start.dataset.rest = timer.rest ? '1' : '0';
+    start.innerHTML = timer.end ? ICON_PAUSE : ICON_PLAY;
+    const startLabel = (timer.end ? '暂停' : (paused ? '继续' : '开始')) + mode;
+    start.setAttribute('aria-label', startLabel);
+    start.title = startLabel;
     el('phase').textContent = mode + ' ' + timer.minutes + ' 分钟' + (timer.end ? ' · 进行中' : paused ? ' · 已暂停' : '');
     el('reset').disabled = !timer.end && !paused;
     for (const button of document.querySelectorAll('[data-min]')) {

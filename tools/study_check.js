@@ -52,7 +52,7 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     $('create').requestSubmit();
   `);
   await waitUntil("document.querySelector('#members').innerText.includes('专注中') && __scene.getView().theme === 'rain'", "建房时同步专注和主题");
-  check("自定义计时、建房与专注", await run("return $('start').textContent === '暂停专注'"));
+  check("自定义计时、建房与专注", await run("return $('start').dataset.state === 'running' && $('start').dataset.rest === '0'"));
   const roomId = await evalJs("JSON.parse(sessionStorage.getItem('lamp.session')).roomId");
   const secondPage = await (await fetch('http://127.0.0.1:' + PORT + '/json/new?about:blank', { method:'PUT' })).json();
   const peer = new CDP(secondPage.webSocketDebuggerUrl);
@@ -148,6 +148,10 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
       await clickAt(recordPoint.x, recordPoint.y);
       await clickAt(recordPoint.x, recordPoint.y);
       await waitUntil("__scene.getMusic().playing === true && __scene.getMusic().title === '测试小调'", "双击唱片机播放第一首");
+      await waitUntil("__scene.getEffects().notes > 0 && __scene.getEffects().spawnedNotes > 0", "播放时唱片机冒像素音符");
+      check("唱片机播放时冒出音乐音符", await run("return __scene.getEffects().notes > 0"));
+      await sleep(700);
+      await shot('music-notes.png');
       for (let i = 0; i < 60 && !(await other("return __scene.getMusic().playing === true && __scene.getMusic().title === '测试小调' && __scene.getMusic().listLength === 2")); i++) await sleep(100);
       check("公共播放列表同步到对方", await other("return document.querySelectorAll('#music-list li').length === 2 && __scene.getMusic().playing === true"));
       await sleep(350);
@@ -221,11 +225,11 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     check("静默回来：房间、消息和猫的位置都保留", await run("return document.getElementById('joined').hidden === false && document.getElementById('lobby').hidden === true && document.querySelectorAll('#messages p').length === 3"));
     // Advance just one tab's clock, leaving the server and peer on real time.
     await evalJs("window.realNow = Date.now; Date.now = () => realNow() + 61000");
-    await waitUntil("document.getElementById('summary').textContent === '今日 1 分钟' && document.getElementById('count').textContent.includes('0/2')", "完成后同步记录");
+    await waitUntil("document.getElementById('summary').textContent === '✦ 1' && document.getElementById('count').textContent.includes('0/2')", "完成后同步记录");
     check("刷新恢复、专注完成只计一次", await run("return $('total').textContent === '1 轮 · 1 分钟'"));
     const sameDay = await evalJs("new Date(Date.now()).toDateString() === new Date(realNow()+362000).toDateString()");
     await run("$('start').click(); Date.now = () => realNow() + 362000");
-    await waitUntil("document.getElementById('start').textContent === '开始专注'", "休息结束");
+    await waitUntil("document.getElementById('start').dataset.state === 'idle' && document.getElementById('start').dataset.rest === '0'", "休息结束");
     check("休息不计入专注", await run("return $('total').textContent") === (sameDay ? '1 轮 · 1 分钟' : '0 轮 · 0 分钟'));
     await evalJs("Date.now = () => realNow() + 86400000");
     await waitUntil("document.getElementById('total').textContent === '0 轮 · 0 分钟'", "次日记录归零");

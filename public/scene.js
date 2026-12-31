@@ -4,7 +4,9 @@ import {models} from './settings.mjs';
 import {originalPlan} from './room-plan.mjs';
 import { createSky } from './daylight.js';
 import { setupStudy } from './study.js';
-import { createNavigation } from './navigation.mjs';
+import { createNavigation, CAT_RADIUS } from './navigation.mjs';
+import { FURNITURE_FOOTPRINTS } from './layouts.mjs';
+import { createRoomEffects } from './effects.js';
 import * as THREE from './vendor/three.module.js';
 import { createPaperAnimals } from './paperAnimals.js';
 import { createPeerCats } from './peers.js';
@@ -435,6 +437,7 @@ let dirty = true;
 let animals = null;
 let peers = null;
 let furniture = null;
+let effects = null;
 let studyApi = null, roomState = null, selfId = null, musicCtl = null;
 
 const orbit = {
@@ -447,6 +450,7 @@ const HOME_TARGET = new THREE.Vector3(0.1, 2.3, 0.05);
 const TARGET = HOME_TARGET.clone();
 const RADIUS = 46;
 const pointerMap = new Map();
+const moveKeys = new Set();
 let pinchStart = 0;
 
 function updateCamera() {
@@ -515,6 +519,8 @@ function finishMotion(){
 function disposeScene() {
   peers?.dispose();
   peers = null;
+  effects?.dispose();
+  effects = null;
   finishMotion();
   cancelInteraction();
   if (furniture) {
@@ -787,13 +793,14 @@ function buildRoom(theme) {
   furniture.setPlayerPlaying?.(!!roomState?.music?.playing);
   lighting = { hemi, sun, warm, fill, windowTex, paint, artMat, furniture };
   sky.sync(new Date(), theme, lighting);
-  navigation = createNavigation(furniture.obstacles());
+  rebuildNavigation();
 
   /* paper-cutout pets: click to select, click floor / furniture to walk, double-click to interact */
   animals = createPaperAnimals(scene);
   const spawn = navigation.nearest(animals.getState('cat')) || {x:0,z:0};
   animals.place('cat', spawn.x, spawn.z);
   animals.select('cat');
+  effects = createRoomEffects(scene);
 
   peers = createPeerCats(scene, () => animals?.getState('cat'));
   if (roomState) {
@@ -932,8 +939,21 @@ function setupInput() {
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input,textarea,select,[contenteditable]')) return;
-    if (['q','e'].includes(e.key.toLowerCase()) && !editor.active) {
-      orbit.tTheta=clamp(orbit.tTheta+rad(e.key.toLowerCase()==='q'?-15:15),THETA_MIN,THETA_MAX);
+    const key = e.key.toLowerCase();
+    if (!editor?.active) {
+      if (['w', 'a', 's', 'd'].includes(key)) {
+        e.preventDefault();
+        if (!moveKeys.has(key)) { moveKeys.add(key); interruptForMove(); }
+        return;
+      }
+      if (key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) jumpByKey();
+        return;
+      }
+    }
+    if (['q','e'].includes(key) && !editor.active) {
+      orbit.tTheta=clamp(orbit.tTheta+rad(key==='q'?-15:15),THETA_MIN,THETA_MAX);
     } else if (e.key >= '1' && e.key <= '5') {
       applyTheme(Number(e.key) - 1);
     } else if (e.key === 'ArrowLeft') {
@@ -941,15 +961,19 @@ function setupInput() {
     } else if (e.key === 'ArrowRight') {
     orbit.tTheta = clamp(orbit.tTheta - rad(12), THETA_MIN, THETA_MAX);
     } else if (e.key === 'ArrowUp') {
-      orbit.tPhi = clamp(orbit.tPhi - rad(6), rad(16), rad(84));
+    orbit.tPhi = clamp(orbit.tPhi - rad(6), rad(16), rad(84));
     } else if (e.key === 'ArrowDown') {
-      orbit.tPhi = clamp(orbit.tPhi + rad(6), rad(16), rad(84));
-    } else if (e.key === 'r' || e.key === 'R') {
+    orbit.tPhi = clamp(orbit.tPhi + rad(6), rad(16), rad(84));
+    } else if (key === 'r') {
       resetView();
-    } else if (e.key === 'h' || e.key === 'H') {
+    } else if (key === 'h') {
       hintEl.style.display = hintEl.style.display === 'none' ? '' : 'none';
     }
   });
+  window.addEventListener('keyup', (e) => {
+    moveKeys.delete(e.key.toLowerCase());
+  });
+  window.addEventListener('blur', () => moveKeys.clear());
 }
 
 function resetView() {
@@ -964,6 +988,12 @@ function resetView() {
 /* ------------------------------------------------------------------ */
 
 let navigation;
+let navObstacles = [];
+const ROOM_BOUNDS = { left: -5.15, right: 5.25, back: -4.3, front: 4.3 };
+function rebuildNavigation() {
+  navObstacles = furniture ? furniture.obstacles() : [];
+  navigation = createNavigation(navObstacles);
+}
 const landings = new Map();
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
@@ -1217,13 +1247,116 @@ async function dip(id,enter) {
   });
 }
 async function exitBox(id,g) {
-  const landing=landings.get(id);
+  let landing=landings.get(id);
+  if(!landing) {
+    landing=furniture.getApproach(id);
+    if(!landing) {
+      const item=furniture.getItem(id);
+      landing=navigation.nearest({x:item.position.x,z:item.position.z});
+    }
+  }
+  if(!landing) return false;
   if(!await lids(id,1) || g!==generation) return false;
   if(!await dip(id,false) || g!==generation) return false;
   if(!await arc(boxTop(id),landing,false) || g!==generation) return false;
   animals.place('cat',landing.x,landing.z,{frozen:false,visible:true});
   boxOccupant=occupiedId=null;
   return true;
+}
+
+/* ---- direct control: WASD walking with real collision, Space to jump ---- */
+
+let driving = false;
+function blockedAt(x, z) {
+  for (const ob of navObstacles) {
+    if (ob.type === 'circle') {
+      if (Math.hypot(x - ob.x, z - ob.z) <= ob.r + CAT_RADIUS - 0.02) return true;
+    } else if (Math.abs(x - ob.x) <= ob.hx + CAT_RADIUS - 0.02 && Math.abs(z - ob.z) <= ob.hz + CAT_RADIUS - 0.02) {
+      return true;
+    }
+  }
+  return false;
+}
+function interruptForMove() {
+  if (!animals || editor?.active || !furniture || occupiedId) return;
+  // A click-to-walk in progress is taken over immediately.
+  queued?.resolve(false); queued = null;
+  animals.stop('cat');
+}
+function jumpByKey() {
+  if (!animals || !furniture || editor?.active || occupiedId) return;
+  schedule({ type: 'jump' });
+}
+function releaseDrive() {
+  if (!driving) return;
+  driving = false;
+  animals?.rest?.('cat');
+  dirty = true;
+}
+function updateDirectMove(now, dt) {
+  if (!animals || !furniture || editor?.active) { releaseDrive(); return; }
+  const fwd = (moveKeys.has('w') ? 1 : 0) - (moveKeys.has('s') ? 1 : 0);
+  const strafe = (moveKeys.has('d') ? 1 : 0) - (moveKeys.has('a') ? 1 : 0);
+  if (!fwd && !strafe) { releaseDrive(); return; }
+  if (occupiedId) return;
+  if (running || tweens.length) {
+    if (!perched.get('cat') && !driving) {
+      queued?.resolve(false); queued = null;
+      animals.stop('cat');
+    }
+    return;
+  }
+  if (perched.get('cat')) {
+    // stepping off the furniture first; don't chain-hop onto another one while a key is held
+    schedule({ type: 'jump', off: true });
+    return;
+  }
+  const st = animals.getState('cat');
+  if (!st || !st.visible) return;
+  const theta = orbit.theta;
+  const sin = Math.sin(theta), cos = Math.cos(theta);
+  let mx = -sin * fwd + cos * strafe;
+  let mz = -cos * fwd - sin * strafe;
+  const len = Math.hypot(mx, mz) || 1;
+  mx /= len; mz /= len;
+  const step = 2.35 * Math.min(0.05, Math.max(0.001, dt));
+  let nx = clamp(st.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
+  let nz = clamp(st.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
+  // Furniture has a real collision volume: slide along it instead of walking through.
+  if (blockedAt(nx, nz) && !blockedAt(st.x, st.z)) {
+    if (!blockedAt(nx, st.z)) nz = st.z;
+    else if (!blockedAt(st.x, nz)) nx = st.x;
+    else { nx = st.x; nz = st.z; }
+  }
+  const screenDx = mx * cos - mz * sin;
+  const facingLeft = Math.abs(screenDx) > 0.08 ? screenDx < 0 : st.facingLeft;
+  animals.drive('cat', nx, nz, facingLeft);
+  driving = true;
+  dirty = true;
+}
+
+const JUMP_EDGE = 0.92;
+function jumpTarget(skipId) {
+  const ground = animals.getState('cat');
+  if (!ground) return null;
+  let best = null;
+  for (const id of furniture.list()) {
+    if (id === skipId) continue;
+    const item = furniture.getItem(id);
+    const surface = furniture.getSurface(id);
+    const def = furniture.layout.find((i) => i.id === id);
+    const fp = def && (def.fp || FURNITURE_FOOTPRINTS[def.type]);
+    if (!item || !surface || !def || !fp) continue;
+    const c = Math.cos(item.rotation.y), s = Math.sin(item.rotation.y);
+    const dx = ground.x - item.position.x, dz = ground.z - item.position.z;
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    const edge = fp.shape === 'circle'
+      ? Math.max(0, Math.hypot(lx, lz) - fp.r)
+      : Math.hypot(Math.max(0, Math.abs(lx) - fp.hx), Math.max(0, Math.abs(lz) - fp.hz));
+    if (edge > JUMP_EDGE) continue;
+    if (!best || edge < best.edge) best = { id, edge, surface };
+  }
+  return best;
 }
 
 function approachPath(start,id) {
@@ -1254,16 +1387,36 @@ async function perform(action,g){
     if(outOnly) {showHint('从纸箱里出来啦');return true;}
   }
   const cur=perched.get('cat');
-  climbBusy=type==='seat';
+  climbBusy=type==='seat' || type==='jump';
+  if(cur && id===cur) return animals.hop('cat',0.14);
   if(cur) {
-    if(id===cur) return animals.hop('cat',0.14);
     moveBusy=true;
-    const land=landings.get(cur);
-    if(!await arc(animals.getState('cat'),land,false) || g!==generation) return false;
+    let land=landings.get(cur);
+    if(!land) {
+      const surf=furniture.getSurface(cur);
+      land=furniture.getSurfaceApproach(cur) || (surf && navigation.nearest({x:surf.x,z:surf.z})) || null;
+    }
+    if(!land || !await arc(animals.getState('cat'),land,false) || g!==generation) { moveBusy=false; return false; }
     perched.delete('cat');
     animals.place('cat',land.x,land.z,{frozen:false});
     moveBusy=false;
     if(queued) return false;
+  }
+  if(type==='jump') {
+    // Space: hop up onto the nearest piece of furniture within reach, or a little
+    // hop in place when there is nothing to climb.
+    const ground=animals.getState('cat');
+    const target=action.off ? null : jumpTarget(cur);
+    if(target) {
+      landings.set(target.id,ground);
+      if(!await arc(ground,target.surface,true) || g!==generation) return false;
+      perched.set('cat',target.id);
+      animals.place('cat',target.surface.x,target.surface.z,{y:target.surface.y,frozen:false,seat:target.surface.type});
+      showHint('青柠猫跳上'+(SEAT_NAMES[target.surface.type]||'家具')+'啦');
+      return true;
+    }
+    animals.hop('cat',0.24,460);
+    return true;
   }
   const start=animals.getState('cat');
   const path=type==='walk'?navigation.route(start,action):approachPath(start,id);
@@ -1357,6 +1510,128 @@ function handleTapAt(cx,cy) {
   const ap=furniture.getApproach(id);
   if(ap)walkSelectedTo(ap.x,ap.z);
 }
+/* ---- pixel action bar for the cat ---- */
+const PIXEL_ICONS = {
+  pose_idle: [
+    "..#....#..",
+    "..##..##..",
+    "..######..",
+    "..#o##o#..",
+    "..######..",
+    "...####...",
+    "..######..",
+    "..##..##..",
+    "..##..##..",
+    "..##..##..",
+  ],
+  pose_sit: [
+    "..#....#..",
+    "..##..##..",
+    "..######..",
+    "..#o##o#..",
+    "..######..",
+    "...####...",
+    "...####...",
+    "..######..",
+    ".########.",
+    ".##.##.##.",
+  ],
+  pose_loaf: [
+    "..........",
+    "..#....#..",
+    "..##..##..",
+    "..######..",
+    ".########.",
+    ".#o####o#.",
+    ".########.",
+    ".########.",
+    "..######..",
+    "..........",
+  ],
+  pose_sleep: [
+    "........Z.",
+    ".......Z..",
+    "..#....#..",
+    "..##..##..",
+    "..######..",
+    ".########.",
+    ".#------#.",
+    ".########.",
+    ".########.",
+    "..######..",
+  ],
+  pose_jump: [
+    "....##....",
+    "...####...",
+    "..######..",
+    ".########.",
+    "...####...",
+    "...####...",
+    "...####...",
+    "...####...",
+    "..........",
+    "..........",
+  ],
+};
+function pixelIconSvg(rows) {
+  const w = rows[0].length, h = rows.length;
+  let rects = '';
+  rows.forEach((row, y) => {
+    for (let x = 0; x < w; x++) {
+      const ch = row[x];
+      if (ch === '.') continue;
+      const fill = ch === 'o' || ch === '-' ? 'var(--ink)' : 'currentColor';
+      rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${fill}"/>`;
+    }
+  });
+  return `<svg viewBox="0 0 ${w} ${h}" width="22" height="22" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+}
+const PET_ACTIONS = [
+  { action: 'idle', label: '站立', icon: 'pose_idle' },
+  { action: 'sit', label: '坐下', icon: 'pose_sit' },
+  { action: 'loaf', label: '趴着', icon: 'pose_loaf' },
+  { action: 'sleep', label: '睡觉', icon: 'pose_sleep' },
+  { action: 'jump', label: '跳上去', icon: 'pose_jump' },
+];
+function buildPetBar() {
+  const bar = document.getElementById('pet-bar');
+  if (!bar) return;
+  bar.replaceChildren(...PET_ACTIONS.map(({ action, label, icon }) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pet-btn';
+    b.dataset.pose = action;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = pixelIconSvg(PIXEL_ICONS[icon]);
+    b.addEventListener('click', () => onPetAction(action));
+    return b;
+  }));
+}
+function onPetAction(action) {
+  if (!animals || editor?.active) return;
+  if (action === 'jump') { jumpByKey(); return; }
+  if (occupiedId) return;
+  queued?.resolve(false); queued = null;
+  animals.stop('cat');
+  const cur = animals.getState('cat')?.manualPose;
+  animals.setPose('cat', cur === action ? null : action);
+  dirty = true;
+  updatePetBar();
+}
+function updatePetBar() {
+  const bar = document.getElementById('pet-bar');
+  if (!bar || !animals) return;
+  const s = animals.getState('cat');
+  if (!s) return;
+  for (const btn of bar.querySelectorAll('.pet-btn')) {
+    const want = btn.dataset.pose;
+    const active = want !== 'jump' && s.manualPose === want;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
 function init() {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
@@ -1371,6 +1646,7 @@ function init() {
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 140);
 
   buildPaletteUI();
+  buildPetBar();
   setupInput();
   window.addEventListener('resize', resize);
 
@@ -1432,7 +1708,7 @@ function init() {
       }
       lighting.furniture=furniture;
       furniture.setNight(1-lighting.state.daylight);
-      navigation=createNavigation(furniture.obstacles());
+      rebuildNavigation();
       const spawn=navigation.nearest({x:-1.9,z:0.8});
       animals.place('cat',spawn?.x||0,spawn?.z||0,{visible:!!spawn&&!editor.active,frozen:false});
       dirty=true;
@@ -1469,6 +1745,7 @@ function init() {
       const ground = navigation.nearest({ x: pr.x, z: pr.z }) || { x: pr.x, z: pr.z };
       animals.place('cat', ground.x, ground.z, { y: pr.y, visible: true, frozen: false, facing: !!pr.facingLeft });
     }
+    if (['sit', 'loaf', 'sleep'].includes(pr.pose)) animals.setPose('cat', pr.pose);
     dirty = true;
   }
   setInterval(tryRestoreSelf, 150);
@@ -1531,7 +1808,7 @@ function init() {
     if (peers?.update(performance.now() / 1000, 0.05, orbit.theta, orbit.phi, camera)) dirty = true;
   }, 50);
 
-  let last = performance.now(), lastDraw = 0;
+  let last = performance.now(), lastDraw = 0, lastPetKey = '';
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
@@ -1554,13 +1831,31 @@ function init() {
       dirty=true;
     }
     updateName(now);
+    updateDirectMove(now, dt);
     if (animals) {
       const moving = animals.update(now / 1000, dt, orbit.theta, orbit.phi);
       // The idle cat only changes pose three times per second.
       if (moving || now - lastDraw >= 100) dirty = true;
+      const cs = animals.getState('cat');
+      const petKey = cs ? cs.pose + '|' + (cs.manualPose || '') : '';
+      if (petKey !== lastPetKey) { lastPetKey = petKey; updatePetBar(); }
     }
     if (furniture.updateLamp(dt)) dirty = true;
     if (furniture.updatePlayer(dt)) dirty = true;
+    if (effects) {
+      const rec = furniture.getItem('recordPlayer');
+      const mst = musicCtl?.state;
+      const cs = animals?.getState('cat');
+      const notes = rec ? {
+        x: rec.position.x, y: 1.42, z: rec.position.z,
+        active: !!(mst && mst.playing && !mst.blocked && !mst.error),
+      } : null;
+      const catCtx = cs ? {
+        x: cs.x, y: cs.y, z: cs.z, scale: cs.scale,
+        visible: cs.visible && !cs.frozen, pose: cs.pose, facingLeft: cs.facingLeft,
+      } : null;
+      if (effects.update(now / 1000, dt, { notes, cat: catCtx })) dirty = true;
+    }
     if (changed || dirty) {
       lastDraw = now;
       sky.sync(new Date(), activeTheme, lighting);
@@ -1625,6 +1920,23 @@ window.__scene = {
   },
   getMusic() {
     return musicCtl ? musicCtl.state : null;
+  },
+  getEffects() {
+    return effects ? effects.debug() : null;
+  },
+  jumpCat() {
+    jumpByKey();
+    return true;
+  },
+  setCatPose(pose) {
+    return animals ? animals.setPose('cat', pose) : null;
+  },
+  advanceCatIdle(seconds) {
+    if (animals) animals.advanceIdle('cat', seconds);
+    dirty = true;
+  },
+  isBlocked(x, z) {
+    return blockedAt(x, z);
   },
   peerScreenPoint(pid) {
     const it = peers?.states().find((s) => s.pid === pid);
@@ -1744,11 +2056,11 @@ window.__scene = {
     dirty = true;
   },
   setFurnitureVisible(id, visible) {
-    if (furniture?.setVisible(id, visible)) navigation = createNavigation(furniture.obstacles());
+    if (furniture?.setVisible(id, visible)) rebuildNavigation();
     dirty = true;
   },
   setFurniturePosition(id, x, z, ry = 0) {
-    if (furniture?.setPosition(id, x, z, ry)) navigation = createNavigation(furniture.obstacles());
+    if (furniture?.setPosition(id, x, z, ry)) rebuildNavigation();
     dirty = true;
   },
   get renderer() { return renderer; },

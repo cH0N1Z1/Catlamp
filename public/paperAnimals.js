@@ -113,6 +113,7 @@ export function createPaperAnimals(scene) {
       texNormal,
       texFlipped,
       frame: 0, pose: 'idle', seat: null, resting: performance.now()/1000,
+      manualPose: null, driven: false,
       walkFps: spec.walkFps || 9,
     };
     list.push(item);
@@ -164,6 +165,8 @@ export function createPaperAnimals(scene) {
     if (!it) return false;
     cancelMove(it, false);
     it.seat = opts.seat || null;
+    it.manualPose = opts.manualPose || null;
+    it.driven = false;
     it.resting = performance.now()/1000;
     it.pos.x = x;
     it.pos.z = z;
@@ -211,6 +214,8 @@ export function createPaperAnimals(scene) {
       return Promise.resolve(true);
     }
     it.seat=null;
+    it.manualPose=null;
+    it.driven=false;
     it.target = { x, z };
     it.moving = true;
     return new Promise((resolve) => {
@@ -255,7 +260,7 @@ export function createPaperAnimals(scene) {
       if (it.moving || it.frozen || time < it.boostUntil) it.resting=time;
       const idle = Math.max(0,time-it.resting);
       const pose = it.frozen || time < it.boostUntil ? 'jump' :
-        it.moving ? 'walk' : catPose(idle,it.seat);
+        it.moving ? 'walk' : catPose(idle,it.seat,it.manualPose);
       let frame = Math.floor(idle*1.65)%4;
       if (it.moving) frame=Math.floor(time*it.walkFps)%4;
       else if (pose==='idle' || pose==='sit') frame = idle%3.35>3.19?3:[0,1,2,1][Math.floor(idle*3)%4];
@@ -312,6 +317,46 @@ export function createPaperAnimals(scene) {
     hide,
     moveTo,
     stop(kind) { const it=byKind(kind); if(it) cancelMove(it); },
+    // Direct keyboard driving: move without a target and keep the walk cycle alive.
+    drive(kind, x, z, facingLeft) {
+      const it = byKind(kind);
+      if (!it || it.frozen || !it.visible) return false;
+      cancelMove(it, false);
+      it.seat = null;
+      it.manualPose = null;
+      it.driven = true;
+      it.pos.x = x;
+      it.pos.z = z;
+      it.pos.y = it.floorY;
+      it.moving = true;
+      it.target = null;
+      if (facingLeft !== undefined && !!facingLeft !== it.facingLeft) {
+        it.facingLeft = !!facingLeft;
+        applyFacing(it);
+      }
+      return true;
+    },
+    rest(kind) {
+      const it = byKind(kind);
+      if (!it) return;
+      if (it.driven) {
+        it.driven = false;
+        it.moving = false;
+        it.resting = performance.now()/1000;
+      }
+    },
+    setPose(kind, pose) {
+      const it = byKind(kind);
+      if (!it) return false;
+      it.manualPose = pose && poses.includes(pose) && pose !== 'walk' && pose !== 'jump' ? pose : null;
+      it.resting = performance.now()/1000;
+      return it.manualPose;
+    },
+    // Test/debug helper: pretend the cat has been idle for a while.
+    advanceIdle(kind, seconds) {
+      const it = byKind(kind);
+      if (it) it.resting -= Math.max(0, Number(seconds) || 0);
+    },
     hop(kind, amp = 0.17, ms = 380) {
       const it = byKind(kind);
       if (!it || !it.visible) return false;
@@ -330,6 +375,7 @@ export function createPaperAnimals(scene) {
         normalFacesLeft: !!it.spec.normalFacesLeft,
         mirror: it.material.map === it.texFlipped,
         pose: it.pose, frame: it.frame, frames: it.spec.frames || 1,
+        manualPose: it.manualPose, driven: it.driven,
       };
     },
     getStates() {
