@@ -43,7 +43,7 @@
 运行服务需要 Node.js 18+，无头浏览器测试建议使用 Node.js 24（本机 v24.21.0）。**零 npm 依赖，不用 `npm install`**。
 
 ```powershell
-cd D:\虫的项目\pixel-study-room
+cd D:\虫的项目\CatLamp
 npm start
 ```
 
@@ -62,7 +62,7 @@ $env:HOST='0.0.0.0'; $env:PORT='5181'; npm start
 ## 验证
 
 ```powershell
-cd D:\虫的项目\pixel-study-room
+cd D:\虫的项目\CatLamp
 npm test                                  # 服务端接口 + SSE 流程
 node tools/scene_check.js http://127.0.0.1:5181   # 3D 场景、房间差异、点击、纸箱、台灯、旋转、缩放、手机
 node tools/themes_shot.js http://127.0.0.1:5181  # 拍五套主题默认视角截图
@@ -76,7 +76,7 @@ node tools/animals_shot.js http://127.0.0.1:5181 # 拍青柠猫近景
 ## 结构
 
 ```
-pixel-study-room/
+CatLamp/
 ├─ public/                  # 浏览器前端（原生 ES Module，无构建步骤）
 │  ├─ scene.html            # 3D 主页面（根路径 / 返回它）
 │  ├─ scene.css             # 全屏 canvas + 底部圆点 + 提示
@@ -125,7 +125,7 @@ pixel-study-room/
 
 这个项目没有构建步骤：前端是原生 ES Module，改完 `public/` 里的文件，刷新浏览器就能看到。服务端负责静态文件、房间、聊天和状态广播，改了 `server/server.js` 才需要重启。
 
-- **运行 / 重启**：`cd D:\虫的项目\pixel-study-room` → `npm start`；如果 5181 被旧进程占着，先结束占用 5181 的 node 进程再启动。
+- **运行 / 重启**：`cd D:\虫的项目\CatLamp` → `npm start`；如果 5181 被旧进程占着，先结束占用 5181 的 node 进程再启动。
 - **改房间家具摆放**：编辑 `public/layouts.mjs` 顶部的 `FURNITURE_LAYOUTS`（每项有 `x/z/ry/approach`，`approach` 是走到家具旁边的局部偏移）。`type` 决定用哪个建模函数。
 - **家具落点** 在 public/layouts.mjs 的 FURNITURE_SURFACES 设置局部坐标，y 对应承托面高度，角色始终保持原尺寸。
 - **配色与壁纸** 默认房间用 public/scene.js 的 THEMES。装修选项和颜色在 public/finishes.mjs。改动英文编号会影响存档和联机，改完重启服务。
