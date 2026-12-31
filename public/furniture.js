@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 
-import { FURNITURE_LAYOUT, FURNITURE_FOOTPRINTS, FURNITURE_SURFACES } from './layouts.mjs';
+import { FURNITURE_LAYOUT, FURNITURE_FOOTPRINTS, FURNITURE_SURFACES, FURNITURE_TOP_AREAS } from './layouts.mjs';
 import { addModel, disposeModel } from './models.js';
 
 /* ------------------------------------------------------------------ */
@@ -533,7 +533,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     };
   }
 
-  function getSurfaceApproach(id) {
+  function   getSurfaceApproach(id) {
     const item = registry.get(id);
     const def = layout.find((entry) => entry.id === id);
     if (!item || !def || !FURNITURE_SURFACES[def.type]) return null;
@@ -544,7 +544,57 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     return toWorld(item, 0, out);
   }
 
+  /** Walkable top region of a climbable surface (world centre + size). */
+  function getTopArea(id) {
+    const item = registry.get(id);
+    const def = layout.find((entry) => entry.id === id);
+    const area = def && FURNITURE_TOP_AREAS[def.type];
+    if (!item || !area) return null;
+    const p = toWorld(item, area.cx || 0, area.cz || 0);
+    return {
+      id, type: def.type, shape: area.shape,
+      x: p.x, z: p.z, y: item.position.y + area.y,
+      hx: area.hx || 0, hz: area.hz || 0, r: area.r || 0,
+      ry: item.rotation.y || 0,
+    };
+  }
+
+  /** Clamp a world point into the top region; reports whether it was already inside. */
+  function clampToTop(id, x, z) {
+    const area = getTopArea(id);
+    const item = registry.get(id);
+    if (!area || !item) return null;
+    const ry = item.rotation.y || 0;
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const dx = x - item.position.x, dz = z - item.position.z;
+    let lx = dx * c - dz * s, lz = dx * s + dz * c;
+    const ox = area.x - item.position.x; // world offset of area centre -> local
+    const oz = area.z - item.position.z;
+    const cx = ox * c - oz * s, cz = ox * s + oz * c;
+    const alx = lx - cx, alz = lz - cz;
+    let inside = true;
+    if (area.shape === 'circle') {
+      const d = Math.hypot(alx, alz);
+      if (d > area.r) {
+        inside = false;
+        const k = area.r / (d || 1);
+        lx = cx + alx * k; lz = cz + alz * k;
+      }
+    } else {
+      if (Math.abs(alx) > area.hx) { inside = false; lx = cx + Math.sign(alx) * area.hx; }
+      if (Math.abs(alz) > area.hz) { inside = false; lz = cz + Math.sign(alz) * area.hz; }
+    }
+    return {
+      x: item.position.x + lx * c + lz * s,
+      z: item.position.z - lx * s + lz * c,
+      y: area.y,
+      inside,
+    };
+  }
+
   return {
+    getTopArea,
+    clampToTop,
     root,
     layout: layout.map((item) => ({ ...item })),
     list() { return [...registry.keys()]; },
@@ -569,18 +619,21 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
         const fp = item.fp || FURNITURE_FOOTPRINTS[item.type];
         const g = registry.get(item.id);
         if (!fp || !g || !g.visible) return;
+        const ry = g.rotation.y || 0;
+        const c = Math.cos(ry), s = Math.sin(ry);
+        const lx = fp.cx || 0, lz = fp.cz || 0;
+        const x = g.position.x + lx * c + lz * s;
+        const z = g.position.z - lx * s + lz * c;
         if (fp.shape === 'circle') {
-          list.push({ type: 'circle', x: g.position.x, z: g.position.z, r: fp.r });
+          list.push({ id: item.id, type: 'circle', x, z, r: fp.r });
           return;
         }
-        const c = Math.abs(Math.cos(g.rotation.y));
-        const s = Math.abs(Math.sin(g.rotation.y));
+        const ac = Math.abs(c), as = Math.abs(s);
         list.push({
-          type: 'box',
-          x: g.position.x,
-          z: g.position.z,
-          hx: fp.hx * c + fp.hz * s,
-          hz: fp.hx * s + fp.hz * c,
+          id: item.id, type: 'box',
+          x, z,
+          hx: fp.hx * ac + fp.hz * as,
+          hz: fp.hx * as + fp.hz * ac,
         });
       });
       return list;

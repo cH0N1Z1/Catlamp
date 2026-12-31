@@ -264,6 +264,20 @@ async function main() {
     );
     await sleep(200);
     await shot("scene-box-closed.png");
+    const footprintMatch = await evalJs(`(() => {
+      const f = __scene.getFurniture();
+      const vb = __scene.getVisualBounds();
+      const obstacles = Object.fromEntries(f.obstacles.map(o => [o.id, o]));
+      const rows = [];
+      for (const id of ['bed', 'desk', 'stool', 'cushion', 'recordPlayer']) {
+        const b = vb[id]; const o = obstacles[id];
+        if (!b || !o) { rows.push({ id, missing: true }); continue; }
+        if (o.type === 'circle') rows.push({ id, type: o.type, diffR: +Math.abs(o.r - b.hx).toFixed(3), diffCx: +Math.abs(o.x - b.cx).toFixed(3), diffCz: +Math.abs(o.z - b.cz).toFixed(3) });
+        else rows.push({ id, type: o.type, diffHx: +Math.abs(o.hx - b.hx).toFixed(3), diffHz: +Math.abs(o.hz - b.hz).toFixed(3), diffCx: +Math.abs(o.x - b.cx).toFixed(3), diffCz: +Math.abs(o.z - b.cz).toFixed(3) });
+      }
+      return rows;
+    })()`);
+    check("碰撞体积与家具视觉一致", footprintMatch.every(r => r.type === 'circle' ? (r.diffR <= 0.06 && r.diffCx <= 0.08 && r.diffCz <= 0.08) : (r.diffHx <= 0.06 && r.diffHz <= 0.06 && r.diffCx <= 0.08 && r.diffCz <= 0.08)), JSON.stringify(footprintMatch));
     await evalJs("window.__scene.setBoxOpen(1)");
     await shot("scene-rain.png");
 
@@ -358,16 +372,37 @@ async function main() {
     const bedPoint = await evalJs("window.__scene.furnitureScreenPoint('bed', [0, 1.02, 0.42])");
     await clickAt(bedPoint.x, bedPoint.y);
     await waitUntil("(() => { const i = window.__scene.getInteraction(); const s = window.__scene.getAnimals().states.find(x => x.kind === 'cat'); return i.perched.cat === 'bed' && !i.climbBusy && s && s.surface === 'bed' && !s.moving && s.y > 1.0; })()", "小猫爬上床", 12000);
-    const catOnBed = await evalJs("(() => { const i = window.__scene.getInteraction(); const s = window.__scene.getAnimals().states.find(x => x.kind === 'cat'); const surf = window.__scene.getFurniture().surfaces.find(x => x.id === 'bed'); return { i, s, surf }; })()");
+    const catOnBed = await evalJs("(() => { const i = window.__scene.getInteraction(); const s = window.__scene.getAnimals().states.find(x => x.kind === 'cat'); const surf = window.__scene.getFurniture().surfaces.find(x => x.id === 'bed'); const top = window.__scene.getFurniture().tops.find(t => t.id === 'bed').area; return { i, s, surf, top }; })()");
     check(
       "点床可以爬上去",
       catOnBed.i.perched.cat === 'bed'
         && Math.abs(catOnBed.s.y - catOnBed.surf.y) < 0.06
         && Math.abs(catOnBed.s.scale - catOnBed.surf.scale) < 0.04
-        && Math.hypot(catOnBed.s.x - catOnBed.surf.x, catOnBed.s.z - catOnBed.surf.z) < 0.2,
-      JSON.stringify({ bedPoint, cat: catOnBed.s, bedSurface: catOnBed.surf }),
+        && Math.abs(catOnBed.s.x - catOnBed.top.x) <= catOnBed.top.hx + 0.05
+        && Math.abs(catOnBed.s.z - catOnBed.top.z) <= catOnBed.top.hz + 0.05,
+      JSON.stringify({ bedPoint, cat: catOnBed.s, bedSurface: catOnBed.surf, top: catOnBed.top }),
     );
     await shot("scene-cat-bed.png");
+
+    /* 家具顶面自由走动：WASD 在床面上移动，不被锁死在固定点 */
+    await evalJs("__scene.setView(0, 58, 1)");
+    await sleep(150);
+    const onBed0 = await evalJs("__scene.getAnimals().states[0]");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))");
+    await sleep(320);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))");
+    await sleep(180);
+    const onBed1 = await evalJs("(() => { const s = __scene.getAnimals().states[0]; const top = __scene.getFurniture().tops.find(t => t.id === 'bed').area; return { s, top, perched: __scene.getInteraction().perched.cat }; })()");
+    check(
+      "在家具顶面自由走动（WASD）",
+      onBed1.perched === 'bed' && onBed1.s.pose !== 'walk'
+        && Math.abs(onBed1.s.y - onBed0.y) < 0.05
+        && onBed1.s.z < onBed0.z - 0.25
+        && Math.abs(onBed1.s.x - onBed1.top.x) <= onBed1.top.hx + 0.05
+        && Math.abs(onBed1.s.z - onBed1.top.z) <= onBed1.top.hz + 0.05,
+      JSON.stringify({ from: [onBed0.x, onBed0.z], to: [onBed1.s.x, onBed1.s.z], top: onBed1.top }),
+    );
+    await evalJs("__scene.setView(38, 58, 1)");
 
     const offPoint = await evalJs("window.__scene.floorScreenPoint(0.2, 3.2)");
     await clickAt(offPoint.x, offPoint.y);
@@ -390,7 +425,7 @@ async function main() {
       const bed = api.getFurniture().items.find(f => f.id === 'bed');
       return { arrived, clearance: cat.x - bed.x - 1.58, z: cat.z };
     })()`);
-    check("床侧保留整个猫身的空间", bedside.arrived && bedside.clearance >= 0.616 && Math.abs(bedside.z+2.5)<0.2, JSON.stringify(bedside));
+    check("床侧贴着猫身停下（不穿进床里）", bedside.arrived && bedside.clearance >= 0.42 && Math.abs(bedside.z+2.5)<0.2, JSON.stringify(bedside));
     await sleep(200);
     await shot("scene-cat-bedside.png");
 
@@ -422,7 +457,7 @@ async function main() {
     await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'a' }))");
     await sleep(180);
     const intoBed = await evalJs("(() => { const s=__scene.getAnimals().states[0]; const bed=__scene.getFurniture().items.find(f=>f.id==='bed'); return { x:s.x, z:s.z, moving:s.moving, gap: s.x - bed.x - 1.58, blocked: __scene.isBlocked(s.x, s.z) }; })()");
-    check("家具碰撞挡住 WASD（贴床边走不进去）", !intoBed.blocked && intoBed.gap >= 0.58 && Math.abs(intoBed.x - beforeKeys.x) < 0.12, JSON.stringify({ before: [beforeKeys.x, beforeKeys.z], intoBed }));
+    check("家具碰撞挡住 WASD（贴床边走不进去）", !intoBed.blocked && intoBed.gap >= 0.40 && Math.abs(intoBed.x - beforeKeys.x) < 0.25, JSON.stringify({ before: [beforeKeys.x, beforeKeys.z], intoBed }));
     await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd' }))");
     await sleep(320);
     const walking = await evalJs("__scene.getAnimals().states[0]");
@@ -437,6 +472,23 @@ async function main() {
     await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getInteraction().climbBusy && __scene.getAnimals().states[0].y > 1.0", "空格跳上床", 8000);
     check("空格蹦上最近的家具", true);
     await sleep(250);
+    // 在家具上继续走，走出边缘时会自动跳回地面
+    await evalJs("__scene.setView(0, 58, 1)");
+    await sleep(120);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd' }))");
+    await waitUntil("!__scene.getInteraction().perched.cat && !__scene.getInteraction().climbBusy && Math.abs(__scene.getAnimals().states[0].y - __scene.getAnimals().states[0].floorY) < 0.05 && __scene.getAnimals().states[0].x > -2.7", "从家具边缘走下来", 8000);
+    await sleep(120);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'd' }))");
+    await sleep(220);
+    const offEdge = await evalJs("__scene.getAnimals().states[0]");
+    check("从家具边缘继续走会自动跳下地面", offEdge.moving === false && offEdge.x > -2.7 && Math.abs(offEdge.y - offEdge.floorY) < 0.05, JSON.stringify({ x: offEdge.x, y: offEdge.y, floorY: offEdge.floorY }));
+    // 再跳上去，用空格跳下来
+    await evalJs("__scene.moveAnimal('cat', -2.63, -2.5)");
+    await waitUntil("(() => { const s=__scene.getAnimals().states[0]; return !s.moving && Math.abs(s.z + 2.5) < 0.2 && s.x > -2.6; })()", "回到床边");
+    await sleep(150);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
+    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getInteraction().climbBusy && __scene.getAnimals().states[0].y > 1.0", "再次空格跳上床", 8000);
+    await sleep(200);
     await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
     await waitUntil("!__scene.getInteraction().perched.cat && !__scene.getInteraction().climbBusy && !__scene.getAnimals().states[0].moving && Math.abs(__scene.getAnimals().states[0].y - __scene.getAnimals().states[0].floorY) < 0.05", "空格从家具上跳下来", 8000);
     check("空格从家具跳回地面", true);

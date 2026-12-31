@@ -1,6 +1,6 @@
-// The cat's billboard is 1.288 units wide. Keep its entire width clear
-// of the furniture even when the camera rotates around a stationary cat.
-export const CAT_RADIUS = 0.65;
+// Half of the cat's visible body width (body is ~0.9 units wide; only the
+// thin tail tip reaches further), so the cat walks right up to furniture edges.
+export const CAT_RADIUS = 0.45;
 const bounds = { left: -5.15, right: 5.25, back: -4.3, front: 4.3 };
 const step = 0.15;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);

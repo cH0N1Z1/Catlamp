@@ -86,19 +86,23 @@ export function layoutFor(themeId) {
 
 /* Footprints are only used by the walkable-floor logic. Furniture still
    has no idea where the room is; scene.js asks for these obstacles. */
+/* Collision footprints matched to the visible ground-level silhouette of each
+   piece (measured from the built meshes). cx/cz are optional local offsets.
+   Tall overhangs (lamp shades, plant leaves, telescope tube above the tripod,
+   open box flaps) are not ground obstacles. */
 export const FURNITURE_FOOTPRINTS = {
-  bed: { shape: 'box', hx: 1.58, hz: 1.95 },
-  desk: { shape: 'box', hx: 1.85, hz: 0.82 },
-  stool: { shape: 'circle', r: 0.75 },
-  cushion: { shape: 'circle', r: 0.75 },
-  plant: { shape: 'circle', r: 0.65 },
-  box: { shape: 'box', hx: 1.05, hz: 0.86 },
-  bookshelf: { shape: 'box', hx: 1.5, hz: 0.45 },
-  armchair: { shape: 'box', hx: 1.1, hz: 1.0 },
-  table: { shape: 'circle', r: 0.9 },
-  telescope: { shape: 'circle', r: 0.6 },
-  floorLamp: { shape: 'circle', r: 0.5 },
-  recordPlayer: { shape: 'circle', r: 0.62 },
+  bed: { shape: 'box', hx: 1.58, hz: 1.90, cz: -0.05 },
+  desk: { shape: 'box', hx: 1.80, hz: 0.775 },
+  stool: { shape: 'circle', r: 0.56 },
+  cushion: { shape: 'circle', r: 0.58 },
+  plant: { shape: 'circle', r: 0.48 },
+  box: { shape: 'box', hx: 0.80, hz: 0.60 },
+  bookshelf: { shape: 'box', hx: 1.43, hz: 0.31 },
+  armchair: { shape: 'box', hx: 1.03, hz: 0.84, cz: -0.06 },
+  table: { shape: 'circle', r: 0.82 },
+  telescope: { shape: 'box', hx: 0.32, hz: 1.10, cz: -0.39 },
+  floorLamp: { shape: 'circle', r: 0.40 },
+  recordPlayer: { shape: 'box', hx: 0.77, hz: 0.67, cz: 0.01 },
 };
 
 /* Where a paper pet can sit/perch on a piece of furniture.
@@ -110,5 +114,16 @@ export const FURNITURE_SURFACES = {
   armchair: { x: 0, y: 0.98, z: 0.12, scale: 1 },
   stool: { x: 0, y: 1.315, z: 0, scale: 1 },
   cushion: { x: 0, y: 0.25, z: 0, scale: 1 },
+};
+
+/* Walkable top area of each climbable surface (local coords, cat centre must
+   stay inside). y matches FURNITURE_SURFACES so the cat can roam on top. */
+export const FURNITURE_TOP_AREAS = {
+  desk: { shape: 'box', hx: 1.70, hz: 0.70, cx: 0.0, cz: 0.0, y: 1.868 },
+  table: { shape: 'circle', r: 0.70, cx: 0.0, cz: 0.05, y: 1.34 },
+  bed: { shape: 'box', hx: 1.22, hz: 1.00, cx: 0.0, cz: 0.50, y: 1.09 },
+  armchair: { shape: 'box', hx: 0.65, hz: 0.50, cx: 0.0, cz: 0.10, y: 0.98 },
+  stool: { shape: 'circle', r: 0.42, cx: 0.0, cz: 0.0, y: 1.315 },
+  cushion: { shape: 'circle', r: 0.30, cx: 0.0, cz: 0.0, y: 0.25 },
 };
 

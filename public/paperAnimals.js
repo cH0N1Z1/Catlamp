@@ -318,16 +318,17 @@ export function createPaperAnimals(scene) {
     moveTo,
     stop(kind) { const it=byKind(kind); if(it) cancelMove(it); },
     // Direct keyboard driving: move without a target and keep the walk cycle alive.
-    drive(kind, x, z, facingLeft) {
+    // `surface` ({ y, seat }) lets the cat roam around on top of furniture.
+    drive(kind, x, z, facingLeft, surface = null) {
       const it = byKind(kind);
       if (!it || it.frozen || !it.visible) return false;
       cancelMove(it, false);
-      it.seat = null;
+      it.seat = surface?.seat ?? null;
       it.manualPose = null;
       it.driven = true;
       it.pos.x = x;
       it.pos.z = z;
-      it.pos.y = it.floorY;
+      it.pos.y = surface?.y ?? it.floorY;
       it.moving = true;
       it.target = null;
       if (facingLeft !== undefined && !!facingLeft !== it.facingLeft) {

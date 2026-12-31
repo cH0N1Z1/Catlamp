@@ -1293,6 +1293,13 @@ function releaseDrive() {
   animals?.rest?.('cat');
   dirty = true;
 }
+function edgeLanding(edge, mx, mz) {
+  const qx = clamp(edge.x + mx * 1.25, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
+  const qz = clamp(edge.z + mz * 1.25, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
+  const near = navigation.nearest({ x: qx, z: qz });
+  if (!near || Math.hypot(near.x - qx, near.z - qz) > 1.15) return null;
+  return near;
+}
 function updateDirectMove(now, dt) {
   if (!animals || !furniture || editor?.active) { releaseDrive(); return; }
   const fwd = (moveKeys.has('w') ? 1 : 0) - (moveKeys.has('s') ? 1 : 0);
@@ -1300,26 +1307,54 @@ function updateDirectMove(now, dt) {
   if (!fwd && !strafe) { releaseDrive(); return; }
   if (occupiedId) return;
   if (running || tweens.length) {
-    if (!perched.get('cat') && !driving) {
+    if (!driving) {
       queued?.resolve(false); queued = null;
       animals.stop('cat');
     }
     return;
   }
-  if (perched.get('cat')) {
-    // stepping off the furniture first; don't chain-hop onto another one while a key is held
-    schedule({ type: 'jump', off: true });
-    return;
-  }
-  const st = animals.getState('cat');
-  if (!st || !st.visible) return;
   const theta = orbit.theta;
   const sin = Math.sin(theta), cos = Math.cos(theta);
   let mx = -sin * fwd + cos * strafe;
   let mz = -cos * fwd - sin * strafe;
   const len = Math.hypot(mx, mz) || 1;
   mx /= len; mz /= len;
+  const st = animals.getState('cat');
+  if (!st || !st.visible) return;
   const step = 2.35 * Math.min(0.05, Math.max(0.001, dt));
+  const screenDx = mx * cos - mz * sin;
+  const facingLeft = Math.abs(screenDx) > 0.08 ? screenDx < 0 : st.facingLeft;
+
+  const perchId = perched.get('cat');
+  if (perchId) {
+    // Roam freely on top of the furniture. Walking off an edge with reachable
+    // floor nearby hops down there; walls/headboards just stop the cat at the edge.
+    const surface = furniture.getSurface(perchId);
+    const area = furniture.getTopArea(perchId);
+    if (surface && area) {
+      const spot = furniture.clampToTop(perchId, st.x + mx * step, st.z + mz * step);
+      if (spot && spot.inside) {
+        animals.drive('cat', spot.x, spot.z, facingLeft, { y: surface.y, seat: surface.type });
+        driving = true;
+        dirty = true;
+        return;
+      }
+      if (spot) {
+        const landing = edgeLanding(spot, mx, mz);
+        if (landing) {
+          schedule({ type: 'jump', off: true, landing });
+          return;
+        }
+        animals.drive('cat', spot.x, spot.z, facingLeft, { y: surface.y, seat: surface.type });
+        driving = true;
+        dirty = true;
+        return;
+      }
+    }
+    schedule({ type: 'jump', off: true });
+    return;
+  }
+
   let nx = clamp(st.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
   let nz = clamp(st.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
   // Furniture has a real collision volume: slide along it instead of walking through.
@@ -1328,9 +1363,7 @@ function updateDirectMove(now, dt) {
     else if (!blockedAt(st.x, nz)) nx = st.x;
     else { nx = st.x; nz = st.z; }
   }
-  const screenDx = mx * cos - mz * sin;
-  const facingLeft = Math.abs(screenDx) > 0.08 ? screenDx < 0 : st.facingLeft;
-  animals.drive('cat', nx, nz, facingLeft);
+  animals.drive('cat', nx, nz, facingLeft, null);
   driving = true;
   dirty = true;
 }
@@ -1391,7 +1424,7 @@ async function perform(action,g){
   if(cur && id===cur) return animals.hop('cat',0.14);
   if(cur) {
     moveBusy=true;
-    let land=landings.get(cur);
+    let land=action.landing || landings.get(cur);
     if(!land) {
       const surf=furniture.getSurface(cur);
       land=furniture.getSurfaceApproach(cur) || (surf && navigation.nearest({x:surf.x,z:surf.z})) || null;
@@ -1408,10 +1441,12 @@ async function perform(action,g){
     const ground=animals.getState('cat');
     const target=action.off ? null : jumpTarget(cur);
     if(target) {
+      const spot=furniture.clampToTop(target.id,ground.x,ground.z);
+      const dest=spot ? { ...target.surface, x: spot.x, z: spot.z } : target.surface;
       landings.set(target.id,ground);
-      if(!await arc(ground,target.surface,true) || g!==generation) return false;
+      if(!await arc(ground,dest,true) || g!==generation) return false;
       perched.set('cat',target.id);
-      animals.place('cat',target.surface.x,target.surface.z,{y:target.surface.y,frozen:false,seat:target.surface.type});
+      animals.place('cat',dest.x,dest.z,{y:dest.y,frozen:false,seat:dest.type});
       showHint('青柠猫跳上'+(SEAT_NAMES[target.surface.type]||'家具')+'啦');
       return true;
     }
@@ -1440,10 +1475,12 @@ async function perform(action,g){
     return true;
   }
   const seat=furniture.getSurface(id);
-  if(!seat || !await arc(ground,seat,true) || g!==generation) return false;
+  const spot=seat ? furniture.clampToTop(id, ground.x, ground.z) : null;
+  const dest=spot ? { ...seat, x: spot.x, z: spot.z } : seat;
+  if(!dest || !await arc(ground,dest,true) || g!==generation) return false;
   perched.set('cat',id);
-  animals.place('cat',seat.x,seat.z,{y:seat.y,frozen:false,seat:seat.type});
-  showHint('青柠猫跳上'+(SEAT_NAMES[seat.type]||'家具')+'啦');
+  animals.place('cat',dest.x,dest.z,{y:dest.y,frozen:false,seat:dest.type});
+  showHint('青柠猫跳上'+(SEAT_NAMES[dest.type]||'家具')+'啦');
   return true;
 }
 
@@ -1738,9 +1775,10 @@ function init() {
     if (!pr) return;
     selfRestoreDone = true;
     const surface = pr.seat ? furniture.getSurface(pr.seat) : null;
-    if (surface) {
+    const spot = surface ? furniture.clampToTop(pr.seat, pr.x, pr.z) : null;
+    if (surface && spot) {
       perched.set('cat', pr.seat);
-      animals.place('cat', surface.x, surface.z, { y: surface.y, visible: true, frozen: false, seat: surface.type, facing: !!pr.facingLeft });
+      animals.place('cat', spot.x, spot.z, { y: surface.y, visible: true, frozen: false, seat: surface.type, facing: !!pr.facingLeft });
     } else {
       const ground = navigation.nearest({ x: pr.x, z: pr.z }) || { x: pr.x, z: pr.z };
       animals.place('cat', ground.x, ground.z, { y: pr.y, visible: true, frozen: false, facing: !!pr.facingLeft });
@@ -1885,6 +1923,9 @@ window.__scene = {
     orbit.tPhi = orbit.phi = clamp(rad(phiDeg), rad(16), rad(84));
     orbit.tZoom = orbit.zoom = zoom ?? orbit.zoom;
     updateCamera();
+    // keep debug projections (screenPoint / floorScreenPoint) in sync before the next frame
+    camera.updateMatrixWorld();
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     dirty = true;
   },
   setTheme(id) {
@@ -1923,6 +1964,23 @@ window.__scene = {
   },
   getEffects() {
     return effects ? effects.debug() : null;
+  },
+  getVisualBounds() {
+    const out = {};
+    if (!furniture) return out;
+    for (const id of furniture.list()) {
+      const item = furniture.getItem(id);
+      if (!item) continue;
+      const box = new THREE.Box3().setFromObject(item);
+      if (box.isEmpty()) continue;
+      out[id] = {
+        x: +item.position.x.toFixed(3), z: +item.position.z.toFixed(3), ry: +item.rotation.y.toFixed(3),
+        cx: +((box.max.x + box.min.x) / 2).toFixed(3), cz: +((box.max.z + box.min.z) / 2).toFixed(3),
+        hx: +((box.max.x - box.min.x) / 2).toFixed(3), hz: +((box.max.z - box.min.z) / 2).toFixed(3),
+        yMin: +box.min.y.toFixed(3), yMax: +box.max.y.toFixed(3),
+      };
+    }
+    return out;
   },
   jumpCat() {
     jumpByKey();
@@ -2047,6 +2105,7 @@ window.__scene = {
       })).filter(a => a.point),
       items: furniture.snapshot(),
       surfaces: furniture.list().map((id) => furniture.getSurface(id)).filter(Boolean),
+      tops: furniture.list().map((id) => ({ id, area: furniture.getTopArea(id) })).filter((t) => t.area),
       boxOpen: furniture.getBoxOpen(),
       lampOn: furniture.getLampOn(),
     } : null;

@@ -1,1 +1,161 @@
+# 灯下小屋 · 3D 像素自习室
 
+旋转、缩放五间 3D 像素小屋，和一只手绘青柠猫一起自习。打开就能用，无需注册。
+
+第一次改项目请看 [新手指南](./新手指南.md)。双击 **打开小屋.cmd** 即可启动或访问本机小屋。
+
+## 自己布置和串门
+
+- 进入「布置」后拖动家具，按 Q / E 旋转，点「复制」再点空地放同款，每个房间最多 40 件。移动时按 0.25 单位吸附，支持墙纸和地板切换、收起、撤销、还原默认、取消和保存。五套主题各自保存，建房时把已保存的布局和装饰一起发给访客。
+- 自己做的普通静态 GLB 放进 `public/models/`，刷新页面即可选择。模型名、尺寸、双击提示和预设标签可在 `public/settings.mjs` 修改。模型尺寸与布局验证由前后端共用，改完尺寸或默认布局需重启服务。
+- 打开「一起自习 → 公开我的小屋」，填昵称、房名，选保存的布置，添加最多五个标签。访客在「串门」里按标签筛选，可手动或随机加入。建房只发送家具编号、位置与朝向，模型由服务端目录提供。
+- 太阳、月亮、窗景和室内光影按本机时间变化。默认 06:00 日出、18:00 日落。手动双击灯可开关。
+- 公开的是建房时的布局。当前没有实时共同装修、账号或永久托管，打牌类标签只用于匹配。
+
+## 开始自习
+
+- **左上角**点「开始专注」启动 25 分钟倒计时。点时间可切换 25 或 50 分钟、自定 1–180 分钟，或选择 5 分钟休息。可暂停、继续或重置。完成后手动开始下一轮。
+- **今日记录**按本地完成日期统计整轮专注，显示分钟数、轮数和完成时间。暂停时间、放弃的轮次、休息都不计入。记录留在当前浏览器的 localStorage，页面刷新从 sessionStorage 恢复倒计时，关闭标签页后不保证恢复。
+- **右上角**点「一起自习」，输入昵称，选主题建房或加入开放小屋。每屋上限 12 人（足够 8 人同时测试），共享主题、布置、成员列表、在线与专注状态、聊天。同房能看到其他人的小绿猫：移动、坐下、上床睡觉、钻纸箱、台灯与纸箱盖等互动实时同步；点别人的猫可看昵称和专注状态，聊天时消息会从发送者猫头顶冒出气泡。每个人只操控自己那一只猫。
+- **账号**：在「一起自习」面板顶部可以注册 / 登录账号（用户名 2–16 位字母数字下划线中文，密码至少 6 位，昵称可选）。登录后进入房间会用账号昵称并锁定昵称输入框，登录状态保存在当前浏览器（30 天有效），可随时退出；不登录仍可用游客昵称直接进房。账号存在服务器的 `data/users.json`（密码为 scrypt 加盐哈希），服务器重启不丢；`data/` 不纳入 git，换机器部署时记得单独备份。
+- **离房**不会中断自己的计时。短暂断线可重连，服务器保留座位约 8 秒。聊天每条最多 120 字，保留最近 100 条。空房删除。服务优雅重启（部署/热更新）时房间、聊天、播放队列会以快照恢复（见「怎么维护 · 热更新」）；进程崩溃或强杀重启后房间和聊天清空。房间对可访问本服务的人开放。
+- **本机试用多人**打开两个独立标签页，第一个创建，第二个输入另一昵称后在列表中加入。点刷新更新列表。两个标签页独立计时，同一浏览器共享今日记录。
+
+## 现在能做什么
+
+- **五个不一样的小盒子房间**（单人时用 `1–5` 或点底部圆点切换，支持 `?theme=`）：
+  - `rain` 薄荷听雨：原版布局——床、书桌、圆凳、绿植、纸箱；左墙是雨窗。
+  - `lamp` 奶油夜灯：没有床；左后方书桌，右后方书架，中间有扶手椅和茶几，左前方纸箱；暖色灯串。
+  - `stars` 雾蓝星夜：没有床和书桌；扶手椅 + 茶几 + 落地灯 + 望远镜 + 后排书架 + 两个坐垫，纸箱在右前方；后墙是星空大窗。
+  - `morning` 蜜桃清晨：书桌转 90° 靠左窗，床在右后方，前面有茶几和坐垫，纸箱在前中；墙上挂着太阳画。
+  - `shelf` 燕麦小屋：两面墙都靠书架（后墙 + 左墙），中间是扶手椅、茶几和落地灯，右前方纸箱。
+  - 每间房的壁纸（点/条纹/星星/太阳/木板）、窗户所在墙和大小、壁饰图案、串灯位置与灯色也都不一样。
+- **多人联机同步**：`public/peers.js` 为同房其他成员各渲染一只青柠猫，按真实时间插值移动并同步姿态、朝向、隐藏状态；本地每 100ms 上报一次 `presence`（状态变化即时上报，前端 70ms 合并），家具互动走 `interact` 事件与房间共享状态，新进房可立刻看到当前所有人的猫和已开关的灯/纸箱。同步与插值由定时器驱动，切到后台标签页也不会停摆。
+- **房间唱片机（VRChat 风格共享播放器）**：每个主题房间右前方摆着一台唱片机。**单击**它打开面板，**双击**它播放或暂停（播放时黑胶会转）。面板里有：显示当前歌名/点播人/状态（播放中、缓冲中、已暂停、无法播放）的转盘卡、**可拖动进度条**（当前时间/总时长）、上一首/播放暂停/下一首、**列表循环 🔁 / 单曲循环 🔂**、**本机音量滑块与静音**（只影响自己，存在本地）、共享**播放队列**（最多 30 首，点歌名切歌、× 移除）以及「加入队列」和「加入并播放」。支持粘贴 http(s) 音频直链（mp3 / m4a / ogg / wav / flac）、网易云歌曲链接或网易云 iframe 插件代码（自动取歌 id 转外链）。播放、暂停、跳转进度、切歌、循环模式和队列都会实时同步给同房所有人，新进房自动跟上进度；一首播完按循环模式切下一首或重播。浏览器拦截自动播放时按钮会变成「点击收听」。也可以把 mp3 放进 `public/music/` 用 `http://你的地址/music/xxx.mp3` 分享。网易云只有能免费播放的歌曲外链有效，VIP/付费或版权受限会提示「无法播放」。
+- **3D 旋转观察**：three.js 在浏览器里实时建模；全屏画布，计时和同房面板可收起。拖动旋转、滚轮或双指缩放、`R` 重置视角、`H` 隐藏提示。几何体按设备分辨率渲染并开启抗锯齿（DPR 上限 2），像素纹理仍保持 NearestFilter，旋转时边缘不再锯齿、不再发糊。
+- **手绘青柠猫 & 操控**：`WASD` 直接操控走路（相对镜头方向），家具按可见轮廓做碰撞体积，会沿边滑动、走不进家具里。`空格` 蹦上最近能跳到的家具（床/书桌椅/坐垫），落在靠你最近的家具顶面位置；**在家具顶面也能用 WASD 自由走动**（不会锁死在固定点），走到有地面的一侧边缘会自动跳下地面，面朝墙或床头则停在边缘；站在家具上按 `空格` 也会跳回地面，附近没家具时原地蹦一下。也可点地板或地毯寻路，点书桌、茶几、床、扶手椅、圆凳、坐垫可跳上去。点猫冒出昵称，双击跳一下。左下角有一排像素**动作按钮**：站立 / 坐下 / 趴着 / 睡觉 / 跳（再点一次已选的按钮恢复自动）。平时会一直醒着站着，**长时间不动**（约 60 秒趴下、90 秒睡着；在床上更快）才自动揣手睡觉；睡姿时头顶会飘出大小不一的像素 `Zzz`，坐着/趴着姿势改变时尺寸不变。`Q` / `E` 或方向键转视角，`R` 重置视角，`H` 隐藏提示。
+- **避障与碰撞**：`public/navigation.mjs` 对每个主题的家具占地外扩猫身半宽做寻路与碰撞；`CAT_RADIUS = 0.45` 对应猫身约 0.9 宽的可见体积（细尾巴尖可轻擦家具边）。`FURNITURE_FOOTPRINTS` 按家具模型实测的可见轮廓校准：圆凳 r0.56、坐垫 r0.58、茶几 r0.82、书架 1.43×0.31、书桌 1.80×0.775、床 1.58×1.90（中心略偏）、扶手椅 1.03×0.84、唱片机 0.77×0.67、望远镜 0.32×1.10（带偏移）；灯罩、植物枝叶、箱盖等高处/薄片不算地面障碍。家具顶面可行走区域定义在 `FURNITURE_TOP_AREAS`（床、书桌、茶几、扶手椅、圆凳、坐垫），WASD 直控用同一套障碍做逐帧碰撞和贴边滑动。无法直达的落点取附近可达位置。下床/出箱/走边回到地面可达点。角色纸片只绕竖轴旋转，俯视时补偿高度。
+- **像素特效**（`public/effects.js`）：唱片机播放时从唱片机上方冒出大小不一、颜色各异的像素音符（♪ ♫ ♬ ♩ ♭ ♯，带描边），暂停/无法播放时停止冒新音符；小猫睡着时头顶飘出大大小小的像素 `Zzz` 并逐渐变大消失。
+- **小而少的文字 UI**：左上角只保留像素时钟、`25:00` 倒计时、`✦ 0` 今日分钟数与像素播放/暂停图标按钮（文字标签只留在无障碍 `aria-label`/`title` 与打开的面板里）；右上角两个像素/线条图标（布置、一起自习）不再显示文字；底部配色点改成像素方块，左下角是像素小猫动作栏。测试用 `tools/effects_shot.js` 可截 `shots/effects-notes.png`、`shots/effects-zzz.png`。
+- **纸箱与灯** 单击纸箱开合，双击进出。藏起来后直接点地面也能出箱。双击台灯或落地灯切换灯光，多件同款也能分别操作。平时按 Q / E 转视角。
+- **场景与家具分开**：`public/scene.js` 负责房间外壳（地板、墙、壁纸、窗、挂画、串灯、灯光、相机和点击/走路调度）；`public/furniture.js` 负责内置家具建模、障碍、可坐表面和纸箱铰链。改一间房的家具摆放，改 `public/layouts.mjs` 的 `FURNITURE_LAYOUTS` 即可。
+
+## 跑起来
+
+运行服务需要 Node.js 18+，无头浏览器测试建议使用 Node.js 24（本机 v24.21.0）。**零 npm 依赖，不用 `npm install`**。
+
+```powershell
+cd D:\虫的项目\CatLamp
+npm start
+```
+
+打开 <http://127.0.0.1:5181>（根路径就是 3D 小屋）。
+
+想用局域网给同一 Wi-Fi 下的设备看：
+
+```powershell
+$env:HOST='0.0.0.0'; $env:PORT='5181'; npm start
+```
+
+然后用本机局域网 IP 访问（Windows 防火墙要放行端口）。默认只监听 `127.0.0.1`。
+
+> 5181 可能已有后台进程在跑；改完服务端代码或重启前，先结束占用 5181 的旧进程。
+
+## 验证
+
+```powershell
+cd D:\虫的项目\CatLamp
+npm test                                  # 服务端接口 + SSE 流程
+node tools/scene_check.js http://127.0.0.1:5181   # 3D 场景、房间差异、点击、纸箱、台灯、旋转、缩放、手机
+node tools/hot_check.js                            # 真实模拟热更新：在线页面静默刷新并回到原房间/原位置（自带临时服务 5202）
+node tools/themes_shot.js http://127.0.0.1:5181  # 拍五套主题默认视角截图
+node tools/animals_shot.js http://127.0.0.1:5181 # 拍青柠猫近景
+node tools/effects_shot.js http://127.0.0.1:5181 # 拍唱片机音符与睡觉 Zzz 特效
+```
+
+- `tools/scene_check.js` 用临时 Edge/Chrome 配置检查渲染、五个主题的路线、床边间距、走路和跳跃、进出箱、台灯、镜头、390px 手机布局，随后调用 `tools/study_check.js` 在两个页面检查建房、状态、聊天、刷新恢复、跨日与离房。脚本在被测服务上创建短暂测试房间，建议对本地开发服务运行。
+- `node tools/scene_check.js http://127.0.0.1:5181 --study-only` 单独检查自习流程。
+- `shots/` 保存检查截图，包括 `scene-cat-bedside.png`、`study-mobile.png` 和 `chat-mobile.png`。
+
+## 结构
+
+```
+CatLamp/
+├─ public/                  # 浏览器前端（原生 ES Module，无构建步骤）
+│  ├─ scene.html            # 3D 主页面（根路径 / 返回它）
+│  ├─ scene.css             # 全屏 canvas + 底部圆点 + 提示
+│  ├─ scene.js              # 主题、房间外壳、纹理、灯光、相机、点选/走路/纸箱调度
+│  ├─ study.js              # 专注、休息和本地今日记录
+│  ├─ lobby.js              # 建房、加入、成员状态、聊天与重连
+│  ├─ navigation.mjs        # 地面寻路、家具碰撞
+│  ├─ settings.mjs          # 模型、标签、日出和日落
+│  ├─ layouts.mjs           # 五套默认布局、占地和可坐表面
+│  ├─ room-plan.mjs         # 前后端共用的清单、验证和组合家具
+│  ├─ editor.js             # 拖动、复制、旋转、撤销与保存
+│  ├─ placement.js          # 网格、家具缩放和转动过渡
+│  ├─ finishes.mjs          # 墙纸和地板目录及存档校验
+│  ├─ catFrames.js          # 绿猫像素画与 6 种动作
+│  ├─ models/               # 自己提供的 GLB 和薄荷茶车示例
+│  ├─ models.js             # 加载、贴地及缩放
+│  ├─ daylight.js           # 本机时间、天空、昼夜光照
+│  ├─ furniture.js          # 家具建模/障碍/纸箱铰链/台灯
+│  ├─ paperAnimals.js       # 纸片小动物：选择、走路、冻结、隐藏、拾取
+│  ├─ peers.js              # 同房其他成员的小绿猫：同步、插值、昵称状态卡、聊天气泡
+│  ├─ effects.js            # 像素特效：唱片机冒音符、睡觉冒 Zzz
+│  ├─ music.js              # 房间播放器：共享播放列表、点歌/切歌/删除、同步播放进度
+│  ├─ auth.js               # 账号界面：注册 / 登录 / 退出，token 存在 localStorage
+│  └─ vendor/               # three.js 本地文件（three.module.js / three.core.js / 许可证）
+├─ server/
+│  ├─ server.js             # 零依赖 Node：静态资源 + JSON/SSE 接口
+│  └─ test.js               # 接口/SSE 测试（npm test）
+├─ tools/
+│  ├─ scene_check.js        # 无头浏览器 3D 全流程检查
+│  ├─ room_check.js         # 本机昼夜、家具布置和模型互动
+│  ├─ study_check.js        # 双页面自习与房间检查
+│  ├─ hot_check.js          # 热更新端到端检查：改资源 + 优雅重启后页面静默回位
+│  ├─ themes_shot.js        # 五套主题默认视角截图
+│  ├─ animals_shot.js       # 小动物近景截图
+│  ├─ effects_shot.js       # 音符与 Zzz 特效截图
+│  ├─ make_* / asf/ ...     # 旧 2D/美术管线脚本与素材工具（保留）
+│  └─ ...
+├─ _archive/
+│  ├─ retired-characters/   # 已下线的旧角色素材与历史截图
+│  ├─ 2d-site/              # 旧 2D 大厅+房间页面、样式、工具（已下线）
+│  └─ voxel/                # 旧堆叠体素小动物模块（已从线上移除）
+├─ art/                     # 绿猫原稿与旧版美术参考，当前动画由 catFrames.js 绘制
+├─ shots/                   # 检查截图
+├─ package.json             # start / test / check:scene / check:animals
+└─ README.md
+```
+
+## 怎么维护
+
+这个项目没有构建步骤：前端是原生 ES Module，改完 `public/` 里的文件，刷新浏览器就能看到。服务端负责静态文件、房间、聊天和状态广播，改了 `server/server.js` 才需要重启。
+
+- **运行 / 重启**：`cd D:\虫的项目\CatLamp` → `npm start`；如果 5181 被旧进程占着，先结束占用 5181 的 node 进程再启动。
+- **热更新（静默、不断线）**：收到 `SIGTERM / SIGINT`（`systemctl restart catlamp`、Ctrl+C）时，旧进程会把全部房间状态同步写入 `data/live-state.json`（成员、座位、猫的位置姿态 presence、聊天、自定义房间、播放队列/进度/循环、专注倒计时、互动状态），每 4 秒也会周期性快照一次兜底崩溃；新进程启动时读回（30 分钟内有效、读后删除）。浏览器里的 EventSource 约 1.5 秒后自动重连回原座位，短断线不显示任何提示（超过 5 秒才在人数处显示「重连中」）。若新进程的 `public/` 资源指纹（`/api/version`）变化，页面会在 SSE 重连拿到 `state.version` 后**自动静默刷新一次**（`sessionStorage` 记录已刷新版本防循环），刷新后凭本地会话 `POST /api/resume` 回到原房间；所以线上更新只需 `git pull && systemctl restart catlamp`，玩家不会被踢下线、音乐不断、聊天/队列/猫的位置都在。
+- **离开后也能回位（幽灵座位）**：玩家因断线超时/更新/关标签页被移出时，服务器保留其「幽灵记录」30 分钟（含令牌、座位、猫位置、该房间的聊天与歌单）；页面重开时凭浏览器本地保存的会话自动 `POST /api/resume` 恢复原房间、原座位和猫的位置（空房解散了也会重建），无需手动重新加入。主动点「离开」或被同浏览器新标签顶替不保留幽灵。老玩家真被彻底清掉（超过 30 分钟或换了浏览器）就只能重新进房。`data/` 仍不进 git，换机器备份即可。
+- **改房间家具摆放**：编辑 `public/layouts.mjs` 顶部的 `FURNITURE_LAYOUTS`（每项有 `x/z/ry/approach`，`approach` 是走到家具旁边的局部偏移）。`type` 决定用哪个建模函数。
+- **家具落点** 在 public/layouts.mjs 的 FURNITURE_SURFACES 设置局部坐标，y 对应承托面高度，角色始终保持原尺寸。
+- **配色与壁纸** 默认房间用 public/scene.js 的 THEMES。装修选项和颜色在 public/finishes.mjs。改动英文编号会影响存档和联机，改完重启服务。
+- **绿猫动画** 在 public/catFrames.js 改像素和姿势。public/paperAnimals.js 控制帧切换、受光和行走。修改尺寸时要一起核对 public/navigation.mjs 的 CAT_RADIUS。
+- **点击与跳跃** 在 public/scene.js 查找 handleTapAt、schedule、perform 和 arc。纸箱铰链和台灯在 public/furniture.js。
+- **多人同步** 本地状态在 scene.js 的 reportSelf 汇总并经 lobby.js 的 reportPresence 上报；同房其他猫由 public/peers.js 渲染、插值、显示昵称状态卡和头顶气泡。改 presence 字段需同步核对 server/server.js 的 sanitizePresence。
+- **底部操作提示**：现在默认不显示。想改文案就编辑 `public/scene.html` 里的 `<div class="hint" id="hint">` 直接写文字（写空即隐藏）；它同时兼作临时提示条（如「钻进纸箱里啦」），完全删掉元素也可以，`showHint` 会安全跳过。
+- **播放器** 逻辑在 `public/music.js`，界面在 `public/scene.html` 的 `#music`；唱片机是固定家具：建模在 `public/furniture.js` 的 `recordPlayer`、各主题位置在 `public/layouts.mjs`、黑胶旋转由 `updatePlayer` 驱动；服务端播放列表在 `server/server.js` 的 `room.music`，改字段时同步核对 `publicMusic` 与 `normalizeMusicUrl`。唱片机属于房间固定设施，不进装修清单（`room-plan.mjs` 的 `expandPlan` 会自动补上，旧存档的房间也有）。
+- **加新检查**：改 `tools/scene_check.js`，用 `window.__scene` 的 debug 接口（`getAnimals / getInteraction / selectAnimal / moveAnimal / surfaceScreenPoint / furnitureScreenPoint / floorScreenPoint` 等）。改完必须跑上面「验证」里的命令。
+- **不要碰 9333 端口**：检查脚本用 9334+ 的独立 profile；用户自己的浏览器调试端口是 9333。
+
+## 美术与出处
+
+- 内置房间和家具使用 Three.js 几何体与 Canvas 纹理。薄荷茶车是项目内生成的示例 GLB。加载器 GLTFLoader、BufferGeometryUtils、SkeletonUtils 来自 three@0.188.0，使用本地导入路径，许可证在 public/vendor/three-LICENSE.txt。
+- 小猫是用户自己画的 34×31 像素画（去灰格底 + 由四条脚生成 4 帧走路：`art/animals/custom/cat_user_walk.png`，源图 `cat_user_1x.png`），线上文件在 `art/animals/cat_user_walk.png`。
+- 之前用 AI 出的房间图、代码自绘的 2D 房间图都已下线，备份在 `art/archive/` 和 `art/rooms/` 等目录，只作历史参考。
+
+## 服务端说明
+
+- 默认 `HOST=127.0.0.1`、`PORT=5181`，可用环境变量覆盖。
+- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称；`POST /api/resume`（roomId + pid + token）静默回到原座位；`GET /api/version` 返回前端资源指纹；设置 `CATLAMP_ADMIN_TOKEN` 后 `POST /api/admin/shutdown`（请求头 `x-admin-token`）可优雅停止（未设置时为 404）。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
+- 服务端优雅重启会从 `data/live-state.json` 恢复房间和聊天（崩溃、强杀不保留）；账号与会话在 `data/users.json`、`data/sessions.json`，重启始终保留。本机今日记录保留。以后要做在线时长、礼物、装扮、跨会话存档，再引入 SQLite。
+- 只有青柠猫的原图和行走图通过 /art/ 提供。历史素材不对外提供。
+- 目前适合本机或可信局域网使用。没有账号、跨设备记录、私密房间或房主管理功能。浏览器回归检查使用 Chromium 内核，尚未在 Safari、Firefox 和真实手机上验证。
