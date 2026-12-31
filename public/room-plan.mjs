@@ -25,7 +25,7 @@ export function catalog(theme, files) {
 }
 
 export function originalPlan(theme) {
-  return layoutFor(theme).filter(t=>!['deskDecor','lamp','recordPlayer'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
+  return layoutFor(theme).filter(t=>!['deskDecor','lamp'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
 }
 
 // The wall-mounted TV may slide along any wall. Which wall a facing implies.

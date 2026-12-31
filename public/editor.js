@@ -3,7 +3,9 @@ import {walls,floors,finish} from './finishes.mjs';
 
 const el=id=>document.getElementById(id);
 const key=theme=>'lamp.plan.v1.'+theme;
-const isTv=id=>baseId(id)==='tv';
+const isTv=id=>!!id && baseId(id)==='tv';
+// 功能家具是房间的永久装置:可以拖动重摆,但不能复制或删除。
+const isFixture=id=>!!id && ['tv','recordPlayer'].includes(baseId(id));
 const files=[];
 export async function loadModels() {
   try {
@@ -50,12 +52,12 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     const piece=current();
     mark(piece?.id);
     el('undo').disabled=!history.length;
-    // The TV is a permanent fixture: it can be moved but not rotated,
-    // duplicated or removed.
-    const fixed=isTv(piece?.id);
-    el('turn').disabled=!piece || fixed;
+    // Fixture furniture (TV, record player) can be moved but not duplicated or
+    // removed; only the wall TV can't rotate (its wall decides the facing).
+    const fixed=isFixture(piece?.id);
+    el('turn').disabled=!piece || isTv(piece?.id);
     el('store').disabled=el('copy').disabled=!piece || fixed;
-    note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具，或选家具后点地面');
+    note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具(含电视机与唱片机)，或选家具后点地面');
   }
   function render() {
     draw(layout(theme,draft.pieces));

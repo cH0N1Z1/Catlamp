@@ -468,9 +468,15 @@ async function main() {
     await evalJs("__scene.moveAnimal('cat', -2.63, -2.5)");
     await waitUntil("(() => { const s=__scene.getAnimals().states[0]; return !s.moving && Math.abs(s.z + 2.5) < 0.2 && s.x > -2.6; })()", "回到床边");
     await sleep(200);
+    // 物理跳跃：空格起跳，空中先 W 前进再松键悬停，A 横移进床顶范围落下
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))");
     await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
-    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getInteraction().climbBusy && __scene.getAnimals().states[0].y > 1.0", "空格跳上床", 8000);
-    check("空格蹦上最近的家具", true);
+    await sleep(420);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))");
+    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getAnimals().states[0].airborne && __scene.getAnimals().states[0].y > 1.0", "空格跳上床", 8000);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'a' }))");
+    check("空格跳起后空中操控落到床上", true);
     await sleep(250);
     // 在家具上继续走，走出边缘时会自动跳回地面
     await evalJs("__scene.setView(0, 58, 1)");
@@ -482,16 +488,24 @@ async function main() {
     await sleep(220);
     const offEdge = await evalJs("__scene.getAnimals().states[0]");
     check("从家具边缘继续走会自动跳下地面", offEdge.moving === false && offEdge.x > -2.7 && Math.abs(offEdge.y - offEdge.floorY) < 0.05, JSON.stringify({ x: offEdge.x, y: offEdge.y, floorY: offEdge.floorY }));
-    // 再跳上去，用空格跳下来
+    // 再跳上去（同样的节奏），然后空中按 S 离开床顶落到地面
     await evalJs("__scene.moveAnimal('cat', -2.63, -2.5)");
     await waitUntil("(() => { const s=__scene.getAnimals().states[0]; return !s.moving && Math.abs(s.z + 2.5) < 0.2 && s.x > -2.6; })()", "回到床边");
     await sleep(150);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' }))");
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))");
     await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
-    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && !__scene.getInteraction().climbBusy && __scene.getAnimals().states[0].y > 1.0", "再次空格跳上床", 8000);
+    await sleep(420);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'w' }))");
+    await waitUntil("__scene.getInteraction().perched.cat === 'bed' && __scene.getAnimals().states[0].y > 1.0", "再次空格跳上床", 8000);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'a' }))");
     await sleep(200);
-    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))");
-    await waitUntil("!__scene.getInteraction().perched.cat && !__scene.getInteraction().climbBusy && !__scene.getAnimals().states[0].moving && Math.abs(__scene.getAnimals().states[0].y - __scene.getAnimals().states[0].floorY) < 0.05", "空格从家具上跳下来", 8000);
-    check("空格从家具跳回地面", true);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keydown', { key: 's' }))");
+    await waitUntil("!__scene.getInteraction().perched.cat && !__scene.getAnimals().states[0].airborne && Math.abs(__scene.getAnimals().states[0].y - __scene.getAnimals().states[0].floorY) < 0.05", "空中离开床顶落回地面", 8000);
+    await evalJs("window.dispatchEvent(new KeyboardEvent('keyup', { key: 's' }))");
+    await sleep(220);
+    const grounded = await evalJs("__scene.getAnimals().states[0]");
+    check("跳跃物理：空中离开家具落到地面", !grounded.moving && Math.abs(grounded.y - grounded.floorY) < 0.05, JSON.stringify({ y: grounded.y, moving: grounded.moving }));
     await evalJs("__scene.setView(38, 58, 1)");
 
     /* 真实鼠标拖动旋转 */

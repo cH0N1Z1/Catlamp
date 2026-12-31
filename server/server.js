@@ -607,7 +607,7 @@ function broadcastChat(room, message) {
 }
 
 function broadcastPresence(room, p) {
-  const payload = { pid: p.id, presence: p.presence };
+  const payload = { pid: p.id, presence: p.presence, ts: Date.now() };
   for (const peer of room.players.values()) {
     if (peer.res && peer.id !== p.id) sseWrite(peer.res, "presence", payload);
   }

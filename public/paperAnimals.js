@@ -169,6 +169,7 @@ export function createPaperAnimals(scene) {
     it.seat = opts.seat || null;
     it.manualPose = opts.manualPose || null;
     it.driven = false;
+    it.airborne = false;
     it.resting = performance.now()/1000;
     it.pos.x = x;
     it.pos.z = z;
@@ -218,6 +219,7 @@ export function createPaperAnimals(scene) {
     it.seat=null;
     it.manualPose=null;
     it.driven=false;
+    it.airborne=false;
     it.target = { x, z };
     it.moving = true;
     return new Promise((resolve) => {
@@ -261,10 +263,12 @@ export function createPaperAnimals(scene) {
 
       if (it.moving || it.frozen || time < it.boostUntil) it.resting=time;
       const idle = Math.max(0,time-it.resting);
-      const pose = it.frozen || time < it.boostUntil ? 'jump' :
+      const pose = it.airborne ? 'jump' :
+        it.frozen || time < it.boostUntil ? 'jump' :
         it.moving ? 'walk' : catPose(idle,it.seat,it.manualPose);
       let frame = Math.floor(idle*1.65)%4;
-      if (it.moving) frame=Math.floor(time*it.walkFps)%4;
+      if (it.airborne) frame = 1;
+      else if (it.moving) frame=Math.floor(time*it.walkFps)%4;
       else if (pose==='idle' || pose==='sit') frame = idle%3.35>3.19?3:[0,1,2,1][Math.floor(idle*3)%4];
       if (pose!==it.pose || frame!==it.frame) {
         it.pose=pose;
@@ -272,7 +276,7 @@ export function createPaperAnimals(scene) {
       }
       let hop = 0;
       if (it.visible) {
-        if(it.moving) hop = Math.abs(Math.sin(time*13))*0.035;
+        if(it.moving && !it.airborne) hop = Math.abs(Math.sin(time*13))*0.035;
         if (time < it.boostUntil) {
           const p = 1 - (it.boostUntil - time) / 0.38;
           hop += Math.sin(Math.min(1, Math.max(0, p)) * Math.PI) * it.boostAmp;
@@ -285,7 +289,8 @@ export function createPaperAnimals(scene) {
       it.sprite.scale.set(it.baseW * it.scale, it.baseH * it.scale / Math.sin(phi), 1);
       it.shadow.visible = it.visible && !it.frozen;
       it.shadow.position.set(it.pos.x, it.pos.y + 0.004, it.pos.z);
-      it.shadow.scale.set(Math.min(1, (it.baseW * it.scale) / 1.9) * 1.05, 1, 1);
+      const shrink = it.airborne ? Math.max(0.55, 1 - Math.max(0, it.pos.y - it.floorY) / 2.2) : 1;
+      it.shadow.scale.set(Math.min(1, (it.baseW * it.scale) / 1.9) * 1.05 * shrink, 1, 1);
       it.selected = selectedKind === it.spec.kind;
       it.ring.visible = it.visible && !it.frozen && it.selected && it.moving;
       if (it.ring.visible) {
@@ -320,7 +325,8 @@ export function createPaperAnimals(scene) {
     moveTo,
     stop(kind) { const it=byKind(kind); if(it) cancelMove(it); },
     // Direct keyboard driving: move without a target and keep the walk cycle alive.
-    // `surface` ({ y, seat }) lets the cat roam around on top of furniture.
+    // `surface` ({ y, seat, air }) lets the cat roam on top of furniture, or fly
+    // through a real physics jump (air: true → jump pose, no walk bounce).
     drive(kind, x, z, facingLeft, surface = null) {
       const it = byKind(kind);
       if (!it || it.frozen || !it.visible) return false;
@@ -328,6 +334,7 @@ export function createPaperAnimals(scene) {
       it.seat = surface?.seat ?? null;
       it.manualPose = null;
       it.driven = true;
+      it.airborne = !!surface?.air;
       it.pos.x = x;
       it.pos.z = z;
       it.pos.y = surface?.y ?? it.floorY;
@@ -378,7 +385,7 @@ export function createPaperAnimals(scene) {
         normalFacesLeft: !!it.spec.normalFacesLeft,
         mirror: it.material.map === it.texFlipped,
         pose: it.pose, frame: it.frame, frames: it.spec.frames || 1,
-        manualPose: it.manualPose, driven: it.driven,
+        manualPose: it.manualPose, driven: it.driven, airborne: !!it.airborne,
       };
     },
     getStates() {

@@ -160,39 +160,69 @@ export function createPeerCats(scene, getSelfState) {
     }
   }
 
-  function advance(it, now) {
-    const elapsed = Math.min(0.35, Math.max(0.001, (now - (it.lastStepAt || now)) / 1000));
-    it.lastStepAt = now;
-    // Exponential smoothing: glide toward the target proportionally to the
-    // remaining distance, so frequent presence updates never produce the
-    // stop-and-go stutter of a fixed-speed chase.
-    const glide = 1 - Math.exp(-11 * elapsed);
-    const dx = (it.target.x - it.pos.x) * glide;
-    const dz = (it.target.z - it.pos.z) * glide;
-    const dy = (it.target.y - it.pos.y) * glide;
-    it.pos.x += dx;
-    it.pos.z += dz;
-    it.pos.y += Math.abs(dy) < 0.004 ? it.target.y - it.pos.y : dy;
-    const remain = Math.hypot(it.target.x - it.pos.x, it.target.z - it.pos.z);
-    return it.moving || remain > 0.04;
-  }
+  /* Entity interpolation: keep a short buffer of presence snapshots and draw
+     the cat DELAY_MS behind real time, between two snapshots. Network jitter
+     no longer shows up as stutter, and a post-background-tab gap snaps
+     forward instead of sliding across the room. */
+  const DELAY_MS = 130;
 
   function updatePresence(pid, presence) {
     const it = peers.get(pid);
     if (!it || !presence) return false;
-    it.target.x = presence.x;
-    it.target.y = presence.y;
-    it.target.z = presence.z;
+    const now = performance.now();
+    it.buf = it.buf || [];
+    it.buf.push({
+      x: presence.x, y: presence.y, z: presence.z, t: now,
+      moving: !!presence.moving, facingLeft: !!presence.facingLeft,
+      pose: presence.pose || 'idle', frame: presence.frame || 0,
+    });
+    if (it.buf.length > 5) it.buf.shift();
     it.visible = presence.visible !== false;
-    it.facingLeft = !!presence.facingLeft;
-    it.moving = !!presence.moving;
-    it.remotePose = presence.pose || 'idle';
-    it.remoteFrame = presence.frame || 0;
     it.player = it.player ? { ...it.player, presence } : { id: pid, name: it.name, presence };
     if (!it.card.hidden) renderCard(it);
-    // Step on every incoming update too: background tabs can throttle timers
-    // heavily, while EventSource messages still arrive promptly.
-    return advance(it, performance.now());
+    return false;
+  }
+
+  function sample(it, now) {
+    const buf = it.buf;
+    if (!buf || !buf.length) return null;
+    const latest = buf[buf.length - 1];
+    const t = now - DELAY_MS;
+    if (t >= latest.t) {
+      // Beyond the buffer: extrapolate briefly from the last two snapshots so
+      // steady walking keeps flowing through small network gaps.
+      if (buf.length >= 2 && latest.moving) {
+        const a = buf[buf.length - 2], b = latest;
+        const span = Math.max(20, b.t - a.t);
+        const k = Math.min(1.6, 1 + (t - b.t) / span);
+        return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, snap: b };
+      }
+      return { x: latest.x, y: latest.y, z: latest.z, snap: latest };
+    }
+    for (let i = buf.length - 2; i >= 0; i--) {
+      const a = buf[i], b = buf[i + 1];
+      if (a.t <= t) {
+        const k = (t - a.t) / Math.max(1, b.t - a.t);
+        return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, snap: b };
+      }
+    }
+    return { x: buf[0].x, y: buf[0].y, z: buf[0].z, snap: buf[0] };
+  }
+
+  function stepPeer(it, now) {
+    const s = sample(it, now);
+    if (!s) return false;
+    const snap = s.snap;
+    const px = it.pos.x, pz = it.pos.z;
+    it.pos.x = s.x; it.pos.y = s.y; it.pos.z = s.z;
+    it.facingLeft = snap.facingLeft;
+    it.remotePose = snap.pose;
+    it.remoteFrame = snap.frame;
+    it.moving = snap.moving;
+    // Walking means the interpolated position is still travelling, or the peer
+    // reports movement. A long stall (background tab) snaps without sliding.
+    const travelled = Math.hypot(it.pos.x - px, it.pos.z - pz);
+    return it.moving && (travelled > 0.001 || (now - snap.t) < DELAY_MS + 60) || travelled > 0.02;
   }
 
   function showBubble(pid, text, isSelf = false) {
@@ -246,7 +276,7 @@ export function createPeerCats(scene, getSelfState) {
     const now = performance.now();
     let active = false;
     for (const it of peers.values()) {
-      const walking = advance(it, now);
+      const walking = stepPeer(it, now);
       if (walking || time < it.hopUntil) active = true;
 
       const pose = walking ? 'walk' : (it.remotePose || 'idle');
@@ -260,9 +290,12 @@ export function createPeerCats(scene, getSelfState) {
       it.sprite.rotation.y = theta;
       it.sprite.scale.set(W, H / Math.sin(phi), 1);
       it.sprite.updateMatrixWorld();
-      it.shadow.visible = it.visible && !walking && hop < 0.02;
+      // The shadow stays under a walking cat (it shrinks with hop height) —
+      // hiding it made walkers look like they floated above the floor.
+      it.shadow.visible = it.visible && hop < 0.12;
       it.shadow.position.set(it.pos.x, it.pos.y + 0.004, it.pos.z);
-      it.shadow.scale.set(1.05, 1, 1);
+      const sh = 1.05 * Math.max(0.5, 1 - hop / 0.3);
+      it.shadow.scale.set(sh, sh, 1);
 
       if (!it.bubble.hidden && now >= it.bubbleUntil) it.bubble.hidden = true;
       if (!it.card.hidden && now >= it.cardUntil) it.card.hidden = true;

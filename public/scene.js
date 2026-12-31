@@ -1413,7 +1413,61 @@ function interruptForMove() {
 }
 function jumpByKey() {
   if (!animals || !furniture || editor?.active || occupiedId) return;
-  schedule({ type: 'jump' });
+  // Real physics: gravity arc, full air control, land on the floor or on any
+  // furniture top underneath (so a chair can hop onto the desk).
+  if (running || tweens.length || climbBusy || queued || transition) return;
+  const st = animals.getState('cat');
+  if (!st || !st.visible || catPhys.air) return;
+  finishMotion();
+  perched.delete('cat');
+  catPhys.air = true;
+  catPhys.vy = JUMP_V;
+  animals.drive('cat', st.x, st.z, st.facingLeft, { y: st.y, air: true });
+  dirty = true;
+}
+
+/* Physics for the cat's jump: JUMP_V gives ~1.55m of apex with GRAVITY, enough
+   to reach every seat from the floor except the desk — hop up via a chair. */
+const GRAVITY = 15, JUMP_V = 6.8, GROUND_Y = 0.032;
+const catPhys = { air: false, vy: 0 };
+
+/* Highest walkable surface under (x, z) at or below `fromY`; the floor always exists. */
+function supportAt(x, z, fromY) {
+  let best = { y: GROUND_Y, id: null, seat: null };
+  for (const id of furniture.list()) {
+    const surf = furniture.getSurface(id);
+    if (!surf) continue;
+    const spot = furniture.clampToTop(id, x, z);
+    if (!spot?.inside) continue;
+    if (surf.y <= fromY + 0.02 && surf.y > best.y) best = { y: surf.y, id, seat: surf.type };
+  }
+  return best;
+}
+
+function updateJumpPhysics(dt) {
+  if (!catPhys.air || !animals || !furniture || editor?.active) return;
+  const st = animals.getState('cat');
+  if (!st) { catPhys.air = false; return; }
+  catPhys.vy -= GRAVITY * dt;
+  const ny = st.y + catPhys.vy * dt;
+  const support = supportAt(st.x, st.z, st.y);
+  if (catPhys.vy <= 0 && ny <= support.y) {
+    // Touchdown on the floor or on whatever furniture top is underneath.
+    catPhys.air = false;
+    catPhys.vy = 0;
+    if (support.id) {
+      perched.set('cat', support.id);
+      landings.set(support.id, { x: st.x, y: GROUND_Y, z: st.z });
+      animals.place('cat', st.x, st.z, { y: support.y, seat: support.seat, frozen: false });
+    } else {
+      perched.delete('cat');
+      animals.place('cat', st.x, st.z, { y: GROUND_Y, frozen: false });
+    }
+    dirty = true;
+    return;
+  }
+  animals.drive('cat', st.x, st.z, st.facingLeft, { y: ny, air: true });
+  dirty = true;
 }
 function releaseDrive() {
   if (!driving) return;
@@ -1434,6 +1488,25 @@ function updateDirectMove(now, dt) {
   const strafe = (moveKeys.has('d') ? 1 : 0) - (moveKeys.has('a') ? 1 : 0);
   if (!fwd && !strafe) { releaseDrive(); return; }
   if (occupiedId) return;
+  const st0 = animals.getState('cat');
+  if (catPhys.air) {
+    // Full air control: steer over furniture, land wherever physics puts you.
+    const theta = orbit.theta;
+    const sin = Math.sin(theta), cos = Math.cos(theta);
+    let mx = -sin * fwd + cos * strafe;
+    let mz = -cos * fwd - sin * strafe;
+    const len = Math.hypot(mx, mz) || 1;
+    mx /= len; mz /= len;
+    const step = 2.35 * Math.min(0.05, Math.max(0.001, dt));
+    const nx = clamp(st0.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
+    const nz = clamp(st0.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
+    const screenDx = mx * cos - mz * sin;
+    const facingLeft = Math.abs(screenDx) > 0.08 ? screenDx < 0 : st0.facingLeft;
+    animals.drive('cat', nx, nz, facingLeft, { y: st0.y, air: true });
+    driving = true;
+    dirty = true;
+    return;
+  }
   if (running || tweens.length) {
     if (!driving) {
       queued?.resolve(false); queued = null;
@@ -1470,7 +1543,13 @@ function updateDirectMove(now, dt) {
       if (spot) {
         const landing = edgeLanding(spot, mx, mz);
         if (landing) {
-          schedule({ type: 'jump', off: true, landing });
+          // Walk off the edge: a real fall with gravity, steered by the keys.
+          perched.delete('cat');
+          catPhys.air = true;
+          catPhys.vy = 0;
+          animals.drive('cat', spot.x + mx * 0.2, spot.z + mz * 0.2, facingLeft, { y: surface.y, air: true });
+          driving = true;
+          dirty = true;
           return;
         }
         animals.drive('cat', spot.x, spot.z, facingLeft, { y: surface.y, seat: surface.type });
@@ -1479,7 +1558,10 @@ function updateDirectMove(now, dt) {
         return;
       }
     }
-    schedule({ type: 'jump', off: true });
+    // No walkable area left (blocked by a wall/headboard): just a tiny hop.
+    catPhys.air = true;
+    catPhys.vy = JUMP_V * 0.55;
+    animals.drive('cat', st.x, st.z, facingLeft, { y: st.y, air: true });
     return;
   }
 
@@ -2030,6 +2112,7 @@ function init() {
     }
     updateName(now);
     updateDirectMove(now, dt);
+    updateJumpPhysics(dt);
     if (animals) {
       const moving = animals.update(now / 1000, dt, orbit.theta, orbit.phi);
       // The idle cat only changes pose three times per second.
