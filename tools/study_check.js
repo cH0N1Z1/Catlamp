@@ -1,0 +1,180 @@
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+
+function makeWavTone(seconds, hz, rate) {
+  const n = Math.floor(rate * seconds);
+  const buf = Buffer.alloc(44 + n * 2);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write("WAVE", 8);
+  buf.write("fmt ", 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write("data", 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    buf.writeInt16LE(Math.round(Math.sin((2 * Math.PI * hz * i) / rate) * 5000), 44 + i * 2);
+  }
+  return buf;
+}
+
+module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP, cdp, attachConsole, errors, PORT, BASE, sleep }) {
+  const run = code => evalJs("(() => {const $ = id => document.getElementById(id);" + code + "})()");
+  const clickAt = async (x, y) => {
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+  };
+  await run("$('clock').click()");
+  await sleep(350);
+  await shot("study-mobile.png");
+  await run(`
+    $('minutes').value = '1';
+    $('custom').requestSubmit();
+    $('start').click();
+    $('people').click();
+    $('nickname').value = '小禾';
+    $('room-name').value = '晚自习';
+    $('host-tab').click();
+    $('theme').value = 'rain';
+    document.querySelector('#tag-choices button').click();
+    $('custom-tag').value = '读书会';
+    $('add-tag').click();
+  `);
+  await sleep(450);
+  await shot('host-mobile.png');
+  const furnished=await run("return !!localStorage.getItem('lamp.plan.v1.rain')");
+  await run(`
+    $('create').requestSubmit();
+  `);
+  await waitUntil("document.querySelector('#members').innerText.includes('专注中') && __scene.getView().theme === 'rain'", "建房时同步专注和主题");
+  check("自定义计时、建房与专注", await run("return $('start').textContent === '暂停专注'"));
+  const roomId = await evalJs("JSON.parse(sessionStorage.getItem('lamp.room')).roomId");
+  const secondPage = await (await fetch('http://127.0.0.1:' + PORT + '/json/new?about:blank', { method:'PUT' })).json();
+  const peer = new CDP(secondPage.webSocketDebuggerUrl);
+  await peer.connect();
+  const other = async code => {
+    const expression = "(() => {const $ = id => document.getElementById(id);" + code + "})()";
+    const r = await peer.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
+    return r.result.value;
+  };
+  try {
+    await peer.send('Page.enable');
+    await peer.send('Runtime.enable');
+    attachConsole(peer, errors);
+    const loaded = peer.once('Page.loadEventFired');
+    await peer.send('Page.navigate', {url: BASE});
+    await loaded;
+    for (let i=0;i<50 && !await other("return !!window.__scene?.getAnimals()");i++) await sleep(100);
+    await other("localStorage.removeItem('lamp.plan.v1.rain'); __scene.setTheme('stars'); $('people').click()");
+    for (let i = 0; i < 60 && !await other("return !!document.querySelector('#rooms button')"); i++) await sleep(100);
+    await other(`
+      $('nickname').value = '小雨';
+      $('filter').value='读书会';
+      $('filter').dispatchEvent(new Event('change'));
+      if (!document.querySelector('[data-room="${roomId}"] button')) throw Error('未找到公开的布置');
+      $('random').click();
+    `);
+    await waitUntil("document.querySelector('#members').innerText.includes('小雨')", "第二个浏览器页面加入");
+    await sleep(500);
+    check("按自定义标签随机进房", await other("return $('room-tags').textContent.includes('自习室') && $('room-tags').textContent.includes('读书会')"));
+    if(furnished) check("访客读取房主模型与摆放",await other("return __scene.getFurniture().loaded.length===1 && __scene.getFurniture().items.some(t=>t.id==='model:tea-cart.glb' && t.x===2.25 && t.z===1.5)"));
+    if(furnished) check('访客读取墙纸、地板和家具副本',await other("const f=__scene.getFurniture();return f.decor.wall==='mint' && f.decor.floor==='sage' && f.ids.includes('copy:2:plant')"));
+    check("两个页面进入同房，场景仍只有一只猫", await other("return __scene.getAnimals().states.length === 1 && __scene.getView().theme === 'rain'"));
+    check("同房可见其他人的小绿猫", await run("return __scene.getPeers().states.length === 1 && __scene.getPeers().states[0].name === '小雨'"));
+    check("对方可以移动", await other("return __scene.moveAnimal('cat', 1.6, 1.8)") === true);
+    const movedTo = await other("const p = __scene.getAnimals().states[0]; return { x: p.x, z: p.z };");
+    await waitUntil(`Math.abs(__scene.getPeers().states[0]?.x - ${movedTo.x}) < 0.35 && Math.abs(__scene.getPeers().states[0]?.z - ${movedTo.z}) < 0.35`, "同步对方猫的移动");
+    const peerPid = await run("return __scene.getPeers().states[0].pid");
+    await cdp.send("Page.bringToFront");
+    await run("$('social').querySelector('.close').click()");
+    const peerPoint = await run(`return __scene.peerScreenPoint(${JSON.stringify(peerPid)})`);
+    await clickAt(peerPoint.x, peerPoint.y);
+    await waitUntil("__scene.getPeers().states[0]?.card.includes('小雨')", "点击对方的猫显示昵称与状态");
+    check("点击他人猫显示昵称与在线/专注状态", await run("return /小雨/.test(__scene.getPeers().states[0].card) && /(在线|专注中|休息中)/.test(__scene.getPeers().states[0].card)"));
+    const lampId = await run("return __scene.getFurniture().items.find(t=>t.type==='lamp'||t.type==='floorLamp')?.id");
+    if (lampId) {
+      const before = await other(`return __scene.getFurniture().lampOn`);
+      const lampPoint = await run(`return __scene.furnitureScreenPoint(${JSON.stringify(lampId)}, [0, 3.05, 0])`);
+      await clickAt(lampPoint.x, lampPoint.y);
+      await clickAt(lampPoint.x, lampPoint.y);
+      await waitUntil(`__scene.getFurniture().lampOn !== ${before}`, "同步台灯开关");
+      check("家具互动双向同步", true);
+    }
+    await other("$('message').value = '今晚一起读一章吗？'; $('send').requestSubmit()");
+    await waitUntil("document.querySelector('#messages').innerText.includes('今晚一起读一章吗？')", "收到同房聊天");
+    await waitUntil("__scene.getPeers().states[0]?.bubble.includes('今晚一起读一章吗？')", "对方猫头顶冒出聊天气泡");
+    await run("$('message').value = '好呀，小猫已经睡着啦。'; $('send').requestSubmit()");
+    await waitUntil("document.querySelectorAll('#messages p').length === 2", "双方发言");
+    await waitUntil("__scene.getPeers().selfBubble.includes('好呀')", "自己猫头顶冒出聊天气泡");
+    check('像素手机左右气泡',await run("return !!document.querySelector('.peer .bubble') && !!document.querySelector('.mine .bubble')"));
+    await sleep(350);
+    await shot('chat-mobile.png');
+    // Room music: the record player is furniture. Single click opens its panel,
+    // double click plays / pauses; the playlist is shared with the room.
+    const toneFile = path.resolve(__dirname, '..', 'public', '__test_tone.wav');
+    fs.writeFileSync(toneFile, makeWavTone(0.6, 440, 8000));
+    try {
+      await run("$('social').querySelector('.close').click()");
+      const recordPoint = await run("return __scene.furnitureScreenPoint('recordPlayer', [0, 0.9, 0])");
+      await clickAt(recordPoint.x, recordPoint.y);
+      await waitUntil("!document.getElementById('music').hidden", "单击唱片机打开播放器面板");
+      const toneUrl = JSON.stringify(BASE + '/__test_tone.wav');
+      await run(`$('music-url').value = ${toneUrl}; $('music-name').value = '测试小调'; $('music-form').requestSubmit()`);
+      await waitUntil("__scene.getMusic().listLength === 1 && __scene.getMusic().title === ''", "加入播放列表但不自动播放");
+      await sleep(560);
+      await run(`$('music-url').value = ${toneUrl}; $('music-name').value = '第二首'; $('music-form').requestSubmit()`);
+      await waitUntil("__scene.getMusic().listLength === 2 && document.querySelectorAll('#music-list li').length === 2", "播放列表显示两首歌");
+      await run("$('music').querySelector('.close').click()");
+      await waitUntil("document.getElementById('music').hidden", "收起播放器面板");
+      await clickAt(recordPoint.x, recordPoint.y);
+      await clickAt(recordPoint.x, recordPoint.y);
+      await waitUntil("__scene.getMusic().playing === true && __scene.getMusic().title === '测试小调'", "双击唱片机播放第一首");
+      for (let i = 0; i < 60 && !(await other("return __scene.getMusic().playing === true && __scene.getMusic().title === '测试小调' && __scene.getMusic().listLength === 2")); i++) await sleep(100);
+      check("公共播放列表同步到对方", await other("return document.querySelectorAll('#music-list li').length === 2 && __scene.getMusic().playing === true"));
+      await sleep(350);
+      await clickAt(recordPoint.x, recordPoint.y);
+      await clickAt(recordPoint.x, recordPoint.y);
+      await waitUntil("__scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'", "双击唱片机暂停");
+      for (let i = 0; i < 60 && !(await other("return __scene.getMusic().playing === false")); i++) await sleep(100);
+      check("播放与暂停状态同步给双方", await other("return __scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'"));
+      await clickAt(recordPoint.x, recordPoint.y);
+      await waitUntil("!document.getElementById('music').hidden", "再次单击打开播放器面板");
+      await run("document.querySelectorAll('#music-list .music-pick')[1].click()");
+      await waitUntil("__scene.getMusic().title === '第二首' && __scene.getMusic().playing === true", "在播放列表里点第二首");
+      for (let i = 0; i < 60 && !(await other("return __scene.getMusic().title === '第二首' && __scene.getMusic().playing === true")); i++) await sleep(100);
+      await run("$('music-next').click()");
+      await waitUntil("__scene.getMusic().title === '测试小调' && __scene.getMusic().playing === true", "下一首回到第一首");
+      await run("document.querySelector('#music-list .music-del').click()");
+      await waitUntil("__scene.getMusic().listLength === 1", "从列表删除当前歌曲");
+      await run("document.querySelector('#music-list .music-del').click()");
+      await waitUntil("__scene.getMusic().listLength === 0 && __scene.getMusic().title === ''", "清空播放列表后停止播放");
+      await run("$('music').querySelector('.close').click()");
+    } finally { try { fs.unlinkSync(toneFile); } catch (_) { /* already gone */ } }
+    await other("$('message').value = '<b>123</b>'; $('send').requestSubmit()");
+    await waitUntil("document.querySelector('#messages').innerText.includes('<b>123</b>')", "聊天按纯文本显示");
+    await run("$('start').click()");
+    await waitUntil("document.querySelector('#count').innerText.includes('0/2')", "暂停同步");
+    await sleep(350);
+    check("聊天和暂停状态双向同步", await other("return $('messages').innerText.includes('好呀') && $('count').innerText.includes('0/2')"));
+    await run("$('start').click()");
+    await waitUntil("document.getElementById('count').textContent.includes('1/2')", "恢复专注");
+    const loadP = cdp.once('Page.loadEventFired');
+    await cdp.send('Page.reload');
+    await loadP;
+    await waitUntil("document.getElementById('count').textContent.includes('1/2') && document.querySelectorAll('#messages p').length === 3", "刷新恢复计时与房间");
+    // Advance just one tab's clock, leaving the server and peer on real time.
+    await evalJs("window.realNow = Date.now; Date.now = () => realNow() + 61000");
+    await waitUntil("document.getElementById('summary').textContent === '今日 1 分钟' && document.getElementById('count').textContent.includes('0/2')", "完成后同步记录");
+    check("刷新恢复、专注完成只计一次", await run("return $('total').textContent === '1 轮 · 1 分钟'"));
+    const sameDay = await evalJs("new Date(Date.now()).toDateString() === new Date(realNow()+362000).toDateString()");
+    await run("$('start').click(); Date.now = () => realNow() + 362000");
+    await waitUntil("document.getElementById('start').textContent === '开始专注'", "休息结束");
+    check("休息不计入专注", await run("return $('total').textContent") === (sameDay ? '1 轮 · 1 分钟' : '0 轮 · 0 分钟'));
+    await evalJs("Date.now = () => realNow() + 86400000");
+    await waitUntil("document.getElementById('total').textContent === '0 轮 · 0 分钟'", "次日记录归零");
+    await other("$('leave').click()");
+    await waitUntil("document.getElementById('count').textContent.includes('0/1')", "同房成员离开");
+    await run("$('leave').click()");
+    await sleep(500);
+    const lobby = await (await fetch(BASE + '/api/lobby')).json();
+    check("两人退出后清空房间", !lobby.rooms.some(r => r.id === roomId));
+  } finally { peer.close(); }
+};

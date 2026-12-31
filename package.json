@@ -1,0 +1,15 @@
+{
+  "name": "lamp-study-room",
+  "version": "0.1.0",
+  "private": true,
+  "description": "灯下小屋：低像素暖色、陪伴式自习室小屋",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node server/test.js",
+    "check:scene": "node tools/scene_check.js http://127.0.0.1:5181",
+    "check:animals": "node tools/animals_shot.js http://127.0.0.1:5181"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,213 @@
+import {originalPlan,catalog,expandPlan,validatePlan,baseId,snapped} from './room-plan.mjs';
+import {walls,floors,finish} from './finishes.mjs';
+
+const el=id=>document.getElementById(id);
+const key=theme=>'lamp.plan.v1.'+theme;
+const files=[];
+export async function loadModels() {
+  try {
+    const res=await fetch('/api/models',{cache:'no-store'});
+    if(!res.ok) return false;
+    files.splice(0,files.length,...(await res.json()).files);
+    return true;
+  } catch { return false; }
+}
+
+function saved(theme) {
+  try { return JSON.parse(localStorage.getItem(key(theme))); }
+  catch { return null; }
+}
+export function savedDecor(theme) {return finish(saved(theme)?.decor);}
+export function savedPlan(theme) {
+  const raw=saved(theme);
+  try { if(raw) return validatePlan(theme,raw.pieces??raw,files); }
+  catch { /* Preserve the save if an imported file is missing. */ }
+  return originalPlan(theme);
+}
+export function layout(theme,plan) {
+  try {return expandPlan(theme,plan??savedPlan(theme),files);}
+  catch {return expandPlan(theme,originalPlan(theme),files);}
+}
+
+export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate,grid,owner,ghost}) {
+  let theme,draft,selected,history,items,pending,drag,cursor;
+  const picker=el('pieces');
+  const note=text=>{el('edit-note').textContent=text;};
+  const current=()=>draft.pieces.find(p=>p.id===selected);
+  const spec=id=>items.find(i=>i.id===baseId(id));
+  const byId=id=>draft.pieces.find(p=>p.id===id);
+  const makeId=id=>{
+    if (!byId(id)) return id;
+    for (let n=2;n<=41;n++) if (!byId('copy:'+n+':'+id)) return 'copy:'+n+':'+id;
+  };
+  function select(id) {
+    if(pending)ghost.clear();
+    cursor=null;
+    selected=id;
+    pending=null;
+    picker.value='';
+    const piece=current();
+    mark(piece?.id);
+    el('undo').disabled=!history.length;
+    el('turn').disabled=el('store').disabled=el('copy').disabled=!piece;
+    note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具，或选家具后点地面');
+  }
+  function render() {
+    draw(layout(theme,draft.pieces));
+    decorate(draft.decor);
+    for(const k of ['wall','floor']) el(k).value=draft.decor[k];
+  }
+  function commit(next,id) {
+    try {validatePlan(theme,next.pieces,files);}
+    catch(e) {note(e.message);return false;}
+    history.push(draft);
+    draft=next;
+    render();
+    select(id);
+    return true;
+  }
+  function startAdd(base,ry) {
+    if(draft.pieces.length>=40) return note('每间最多布置 40 件家具');
+    select('');
+    pending={id:makeId(base),ry:ry??0};
+    picker.value=base;
+    el('turn').disabled=false;
+    note('点空地放置'+spec(base).label+' · Q / E 旋转');
+    picker.blur();
+  }
+  const replacePiece=piece=>byId(piece.id)
+    ? draft.pieces.map(p=>p.id===piece.id?piece:p) : [...draft.pieces,piece];
+  function place(piece) {return commit({...draft,pieces:replacePiece(piece)},piece.id);}
+  function hover(floor) {
+    if(!pending)return;
+    if(!floor || Math.abs(floor.x)>6 || Math.abs(floor.z)>5){
+      cursor=null;
+      ghost.show(null);
+      return;
+    }
+    const piece={...pending,x:snapped(floor.x),z:snapped(floor.z)};
+    if(cursor && cursor.x===piece.x && cursor.z===piece.z && cursor.ry===piece.ry)return;
+    cursor=piece;
+    let error='';
+    try {validatePlan(theme,replacePiece(piece),files);}
+    catch(e){error=e.message;}
+    ghost.show(expandPlan(theme,[piece],files),!!error);
+    note(error || '放置'+spec(pending.id).label+' · Q / E 旋转');
+  }
+  function rotate(step) {
+    const p=drag?.piece || pending || current();
+    if(!p) return;
+    const ry=(p.ry+step*Math.PI/2)%(2*Math.PI);
+    if(drag) {drag.piece.ry=ry;moveDrag(drag.last);}
+    else if(pending) {pending.ry=ry;if(cursor)hover(cursor);else note('朝向已调整，点地面放置');}
+    else place({...p,ry});
+  }
+  function moveDrag(floor) {
+    if(!drag || !floor) return;
+    drag.last={x:floor.x,z:floor.z};
+    const p=drag.piece;
+    p.x=snapped(floor.x+drag.dx);
+    p.z=snapped(floor.z+drag.dz);
+    const pieces=replacePiece(p);
+    drag.error='';
+    try {validatePlan(theme,pieces,files);}
+    catch(e){drag.error=e.message;}
+    if(Math.abs(p.x)<=6 && Math.abs(p.z)<=5)
+      preview(expandPlan(theme,pieces,files),p.id,!!drag.error);
+    note(drag.error || '松开放置 · Q / E 旋转');
+  }
+  function endDrag(cancel) {
+    if(!drag)return;
+    const {piece,error}=drag;
+    drag=null;
+    if(cancel || error){
+      preview(layout(theme,draft.pieces),piece.id,false);
+      select(piece.id);
+      if(error)note(error+'，已放回原位');
+    } else place(piece);
+  }
+  function close(save) {
+    endDrag(true);
+    if(save){
+      const problem=validPaths();
+      if(problem)return note(problem);
+      try {localStorage.setItem(key(theme),JSON.stringify(draft));}
+      catch {return note('保存失败，请检查存储权限');}
+    }
+    ghost.clear();
+    draft=pending=cursor=null;
+    mark(null);
+    grid(false);
+    document.body.classList.remove('editing');
+    el('editor').hidden=true;
+    el('palettes').hidden=false;
+    draw(layout(theme));
+    decorate(savedDecor(theme));
+    hint(save?'布置已保存，可以公开小屋了':'已回到上次保存的布置');
+  }
+  el('decorate').onclick=()=>{
+    if(draft || el('decorate').hidden)return;
+    el('social').hidden=el('study').hidden=true;
+    for(const id of ['people','clock']) el(id).setAttribute('aria-expanded','false');
+    theme=getTheme().id;
+    draft={pieces:savedPlan(theme),decor:savedDecor(theme)};
+    history=[];
+    items=catalog(theme,files);
+    picker.replaceChildren(new Option('＋ 添加家具',''),...items.filter(i=>!['bookshelf2','cushion2','recordPlayer'].includes(i.id)).map(i=>new Option(i.label,i.id)));
+    document.body.classList.add('editing');
+    el('editor').hidden=false;
+    el('palettes').hidden=true;
+    grid(true);
+    render();
+    select('');
+  };
+  for(const [id,options] of [['wall',walls],['floor',floors]]) {
+    const input=el(id);
+    input.replaceChildren(...Object.entries(options).map(([k,v])=>new Option(v[0],k)));
+    input.onchange=()=>{
+      commit({...draft,decor:{...draft.decor,[id]:input.value}},selected);
+      input.blur();
+    };
+  }
+  picker.onchange=()=>picker.value?startAdd(picker.value):select('');
+  el('copy').onclick=()=>startAdd(baseId(selected),current().ry);
+  el('turn').onclick=()=>rotate(1);
+  el('store').onclick=()=>commit({...draft,pieces:draft.pieces.filter(p=>p.id!==selected)},'');
+  el('undo').onclick=()=>{
+    if(!history.length)return;
+    draft=history.pop();render();select('');
+  };
+  el('restore').onclick=()=>commit({pieces:originalPlan(theme),decor:finish()},'');
+  el('cancel').onclick=()=>close(false);
+  el('save').onclick=()=>close(true);
+  window.addEventListener('keydown',e=>{
+    if(!draft || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('input,select,textarea'))return;
+    if(e.key==='Escape') {
+      if(drag)endDrag(true); else if(pending)select(''); else close(false);
+    }
+    if(!e.repeat && ['q','e'].includes(e.key.toLowerCase())) rotate(e.key.toLowerCase()==='q'?-1:1);
+  });
+  window.addEventListener('model-error',e=>draft?note(e.detail):hint(e.detail));
+  return {
+    get active(){return !!draft;},
+    get adding(){return !!pending;},
+    hover,
+    get dragging(){return !!drag;},
+    startDrag(id,floor) {
+      if(!draft || !id || !floor || pending)return false;
+      const p=byId(owner(id));
+      if(!p)return false;
+      select(p.id);
+      drag={piece:{...p},last:{x:floor.x,z:floor.z},dx:p.x-floor.x,dz:p.z-floor.z};
+      return true;
+    },
+    moveDrag,endDrag,
+    tap(id,floor) {
+      if(!draft)return;
+      if(id && !pending)return select(owner(id));
+      const p=pending||current();
+      if(!p || !floor)return select('');
+      place({...p,x:snapped(floor.x),z:snapped(floor.z)});
+    }
+  };
+}

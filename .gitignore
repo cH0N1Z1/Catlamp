@@ -1,0 +1,17 @@
+# runtime / local only
+node_modules/
+*.log
+新手指南.md
+public/__test_tone.wav
+public/music/
+
+# history & dev artifacts (keep the served art whitelist below)
+shots/
+_archive/
+tools/asf/
+
+art/*
+!art/animals/
+art/animals/*
+!art/animals/cat_user_walk.png
+!art/animals/cat_user_1x.png

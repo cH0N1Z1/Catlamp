@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>灯下小屋 · 3D 像素房间</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e9f5ef'/%3E%3Crect x='6' y='8' width='20' height='16' rx='2' fill='%23f3c6c4'/%3E%3Crect x='10' y='12' width='12' height='7' fill='%23fff6ec'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./scene.css">
+  <script type="module" src="./scene.js"></script>
+</head>
+<body>
+  <canvas id="scene" aria-label="可以拖动旋转的 3D 像素小房间"></canvas>
+  <div id="cat-name" hidden></div>
+  <div id="peer-layer" aria-live="polite"></div>
+  <div class="study-tools">
+    <div class="clock-bar floating">
+      <button id="clock" aria-controls="study" aria-expanded="false" title="调整计时，查看今日记录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="8.5"/><path d="M10 2h4m-2 0v3m6 2 2-2m-8 4v5l3 1"/></svg>
+        <span><strong id="remaining">25:00</strong><small id="summary">今日 0 分钟</small></span>
+      </button>
+      <button id="start" class="primary">开始专注</button>
+    </div>
+    <div class="actions">
+    <button id="decorate" class="floating" aria-label="布置小屋" title="布置自己的小屋">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3zM8 20v-6h8v6M12 8v3m-1.5-1.5h3"/></svg>
+      <span>布置</span>
+    </button>
+    <button id="people" class="floating" aria-controls="social" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 6 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6m2 3q4 1 4 6"/></svg>
+      <span id="people-label">一起自习</span><i id="unread" hidden></i>
+    </button>
+    </div>
+  </div>
+  <section id="editor" class="floating" hidden aria-label="布置小屋">
+    <div class="row">
+      <strong>布置小屋</strong><span id="edit-note" role="status"></span>
+      <button id="cancel" aria-label="取消布置" title="取消布置">×</button>
+    </div>
+    <div class="row materials">
+      <select id="pieces" aria-label="添加家具"></select>
+      <select id="wall" aria-label="墙纸"></select>
+      <select id="floor" aria-label="地板"></select>
+    </div>
+    <div class="row controls">
+      <button id="turn" title="Q / E 旋转">旋转</button><button id="copy">复制</button><button id="store">收起</button>
+      <button id="undo">撤销</button><button id="restore">默认</button>
+      <button id="save" class="primary">保存</button>
+    </div>
+  </section>
+  <section id="study" class="sheet floating" hidden aria-label="专注与休息">
+    <div class="row"><h2>自习计时</h2><button class="close" aria-label="收起计时">×</button></div>
+    <div class="row choices">
+      <button data-min="25">专注 25 分</button>
+      <button data-min="50">专注 50 分</button>
+      <button data-min="5" data-break>休息 5 分</button>
+    </div>
+    <form class="row" id="custom">
+      <label for="minutes">专注时长</label>
+      <input id="minutes" type="number" min="1" max="180" required value="25" inputmode="numeric" aria-label="自定义专注分钟数">
+      <span>分钟</span><button>设定</button>
+    </form>
+    <div class="row"><span id="phase"></span><button id="reset">重置本轮</button></div>
+    <hr>
+    <div class="row"><h2>今日记录</h2><span id="total"></span></div>
+    <div id="log"></div>
+    <small id="storage-note">完成整轮专注后自动记在本机。</small>
+  </section>
+  <section id="music" class="sheet floating" hidden aria-label="房间播放器">
+    <div class="row"><h2>房间播放器</h2><button class="close" type="button" aria-label="收起播放器">×</button></div>
+    <div id="music-now">
+      <strong id="music-now-title">还没有在播放</strong>
+      <span id="music-now-by"></span>
+      <div class="row music-controls">
+        <button id="music-prev" type="button" aria-label="上一首" disabled>⏮</button>
+        <button id="music-toggle" type="button" class="primary" disabled>播放</button>
+        <button id="music-next" type="button" aria-label="下一首" disabled>⏭</button>
+      </div>
+    </div>
+    <hr>
+    <div class="row"><strong>播放列表</strong><span id="music-count"></span></div>
+    <ol id="music-list" aria-label="播放列表"></ol>
+    <form id="music-form">
+      <label>添加歌曲<input id="music-url" placeholder="粘贴 mp3 / m4a 音频直链，或网易云歌曲链接" autocomplete="off" maxlength="500"></label>
+      <label>歌曲名（可选）<input id="music-name" placeholder="留空自动取文件名" maxlength="80" autocomplete="off"></label>
+      <button class="wide" type="submit">加入播放列表</button>
+    </form>
+    <small id="music-note" role="status">双击房间里的唱片机可以播放或暂停；播放列表和进度会同步给房间里的每个人。</small>
+    <div id="music-feedback" role="status"></div>
+  </section>
+  <section id="social" class="sheet floating" hidden aria-label="一起自习">
+    <div class="phone-cap" aria-hidden="true"><i></i><span></span><i></i></div>
+    <div class="row"><h2 id="room-title">一起自习</h2><button class="close" aria-label="收起一起自习">×</button></div>
+    <div id="lobby">
+      <label>我的昵称<input id="nickname" maxlength="12" placeholder="取个名字再进屋" autocomplete="nickname"></label>
+      <div class="row tabs">
+        <button id="browse-tab" aria-pressed="true">串门</button>
+        <button id="host-tab" aria-pressed="false">公开我的小屋</button>
+      </div>
+      <form id="create" hidden>
+        <label>小屋名称<input id="room-name" maxlength="16" placeholder="留空使用主题名"></label>
+        <label>已保存的布置<select id="theme" aria-label="房间主题"></select></label>
+        <div class="row"><strong>房间标签</strong><small id="tag-count"></small></div>
+        <div class="chips" id="tag-choices"></div>
+        <div class="row"><input id="custom-tag" placeholder="自定义标签，如 打牌" maxlength="12" aria-label="自定义标签"><button type="button" id="add-tag">添加</button></div>
+        <small>公开后，访客可以看到房间名、标签和保存的布置。最后一人离开后房间和聊天会清空。</small>
+        <button class="primary wide">公开并进入</button>
+      </form>
+      <div id="browse">
+        <div class="row"><select id="filter" aria-label="按标签筛选"></select><button id="random" class="primary">随机进房</button></div>
+        <div class="row"><strong>公开的小屋</strong><button id="refresh">刷新</button></div>
+        <div id="rooms"></div>
+      </div>
+    </div>
+    <div id="joined" hidden>
+      <div class="row"><span id="count"></span><button id="leave">离开小屋</button></div>
+      <div class="chips" id="room-tags"></div>
+      <div id="members"></div>
+      <hr>
+      <div id="messages" role="log" aria-label="房间聊天"></div>
+      <form id="send" class="row">
+        <input id="message" placeholder="说点什么…" maxlength="120" autocomplete="off" aria-label="聊天消息" required>
+        <button class="primary">发送</button>
+      </form>
+    </div>
+    <div id="feedback" role="status"></div>
+  </section>
+  <div class="palettes" id="palettes" role="group" aria-label="房间配色"></div>
+  <div class="hint" id="hint" role="status" aria-live="polite"></div>
+  <noscript>需要启用 JavaScript 才能查看 3D 房间。</noscript>
+</body>
+</html>

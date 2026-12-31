@@ -1,0 +1,905 @@
+#!/usr/bin/env node
+/**
+ * 灯下小屋 · 像素自习室 — zero-dependency server.
+ *
+ * - static files from ../public and ../art
+ * - in-memory rooms, chat, presence (nothing is written to disk)
+ * - Server-Sent Events for live room updates, POST for actions
+ * - no database: an empty room is deleted together with its chat history
+ */
+"use strict";
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const ROOT = path.resolve(__dirname, "..");
+const PUBLIC_DIR = path.join(ROOT, "public");
+const ART_DIR = path.join(ROOT, "art");
+const finishes = import('../public/finishes.mjs');
+const plans = import('../public/room-plan.mjs');
+function modelFiles() {
+  return fs.readdirSync(path.join(PUBLIC_DIR, 'models'), { withFileTypes: true })
+    .filter(f => f.isFile() && /\.glb$/i.test(f.name))
+    .map(f => f.name).sort();
+}
+function cleanTags(input) {
+  if (!Array.isArray(input)) return [];
+  const tags=[];
+  for (const value of input) {
+    const tag=cleanText(value, 12).replace(/^#+/, '').trim();
+    if (tag && !tags.some(t => t.toLowerCase() === tag.toLowerCase())) tags.push(tag);
+    if (tags.length===5) break;
+  }
+  return tags;
+}
+const PORT = Number(process.env.PORT || 5181);
+const HOST = process.env.HOST || "127.0.0.1";
+
+const CAPACITY = 12;
+const MAX_ROOMS = 80;
+const MAX_PLAYERS = 300;
+const MAX_CHAT_LEN = 120;
+const MAX_NAME_LEN = 12;
+const MAX_ROOM_NAME_LEN = 16;
+const DISCONNECT_GRACE_MS = 8000;
+const PENDING_GRACE_MS = 20000;
+const CHAT_INTERVAL_MS = 320;
+const PRESENCE_MIN_MS = 60;
+const INTERACT_MIN_MS = 120;
+const MUSIC_MIN_MS = 500;
+const MAX_MUSIC_URL = 500;
+const POSES = new Set(["walk", "idle", "sit", "loaf", "sleep", "jump"]);
+
+const THEMES = {
+  rain: { label: "薄荷听雨" },
+  lamp: { label: "奶油夜灯" },
+  stars: { label: "雾蓝星夜" },
+  morning: { label: "蜜桃清晨" },
+  shelf: { label: "燕麦小屋" },
+};
+const THEME_IDS = Object.keys(THEMES);
+
+const AVATARS = { cat: { label: "青柠猫" } };
+
+/**
+ * 五个主题共用同一套自绘房间布局（360x230 画布像素坐标），只是配色与窗景不同。
+ * `kind: "box"` 标记可以钻进/盖上盖子的纸箱。
+ */
+const SPOTS = [
+  { id: "bed", label: "床上", x: 98, y: 140, pose: "loaf", facing: 1 },
+  { id: "bed_side", label: "床边", x: 134, y: 158, pose: "loaf", facing: -1 },
+  { id: "rug_back", label: "地毯·后", x: 194, y: 150, pose: "loaf", facing: 1 },
+  { id: "rug_left", label: "地毯·左", x: 160, y: 160, pose: "loaf", facing: 1 },
+  { id: "rug_mid", label: "地毯·中", x: 194, y: 163, pose: "stand", facing: 1 },
+  { id: "rug_front", label: "地毯·前", x: 180, y: 174, pose: "loaf", facing: 1 },
+  { id: "desk", label: "书桌前", x: 226, y: 160, pose: "stand", facing: -1 },
+  { id: "chair", label: "小圆凳上", x: 214, y: 146, pose: "loaf", facing: -1 },
+  { id: "floor_left", label: "地板·左", x: 118, y: 177, pose: "stand", facing: 1 },
+  { id: "floor_right", label: "地板·右", x: 260, y: 177, pose: "stand", facing: -1 },
+  { id: "right_corner", label: "盆栽旁", x: 290, y: 172, pose: "stand", facing: -1 },
+  { id: "box", label: "纸箱里", x: 142, y: 187, pose: "loaf", facing: 1, kind: "box" },
+];
+const THEME_SPOTS = Object.fromEntries(THEME_IDS.map((theme) => [theme, SPOTS]));
+const spotsForTheme = (theme) => THEME_SPOTS[theme] || SPOTS;
+
+const BLESSINGS = [
+  "今天也要被温柔包围呀。",
+  "慢慢来，一切都会好起来的。",
+  "别忘了喝口水，照顾好自己。",
+  "你认真生活的样子，在发光呢。",
+  "愿你今天的烦恼都变成棉花糖。",
+  "累了就歇一会儿，小屋的灯一直亮着。",
+  "今天的你，也值得一朵小红花。",
+  "你的专注会悄悄开花。",
+  "下雨也没关系，这里有灯。",
+  "希望今晚有好梦和小小惊喜。",
+];
+
+const BAD_PATTERNS = [
+  /傻[逼比b]/i, /煞笔/, /沙比/, /操你/, /草泥马/, /去你妈/, /你麻痹/, /他妈的?/, /妈的/, /贱人/, /婊子/,
+  /滚蛋/, /去死/, /死全家/, /脑残/, /智障/, /弱智/, /废物/, /人渣/, /变态/,
+  /自杀/, /割腕/, /跳楼/, /杀你/, /弄死/, /强奸/, /强暴/, /约炮/, /裸聊/, /卖淫/, /嫖娼/,
+  /毒品/, /冰毒/, /海洛因/, /贩毒/, /赌博/, /开赌/, /色情/, /黄片/, /黄网/,
+  /\bfuck\w*\b/i, /\bshit\w*\b/i, /\bbitch\w*\b/i, /\basshole\w*\b/i, /\bslut\w*\b/i, /\bnigger\w*\b/i, /\brape\b/i,
+];
+
+/** rooms: Map<roomId, Room> */
+const rooms = new Map();
+let nextMessageId = 1;
+let nextTrackId = 1;
+
+function createRoom({ name, theme, custom, createdBy, tags = [], plan = null, decor = null }) {
+  const now = Date.now();
+  const room = {
+    id: crypto.randomBytes(4).toString("hex"),
+    name,
+    theme,
+    tags, plan, decor,
+    spots: spotsForTheme(theme),
+    capacity: CAPACITY,
+    custom: !!custom,
+    createdBy: createdBy || null,
+    createdAt: now,
+    players: new Map(),
+    messages: [],
+    interactions: {},
+    music: null,
+  };
+  rooms.set(room.id, room);
+  return room;
+}
+
+function cleanText(input, maxLen, fallback = "") {
+  if (typeof input !== "string") return fallback;
+  const text = input.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return fallback;
+  return Array.from(text).slice(0, maxLen).join("");
+}
+
+function randomName(themeLabel) {
+  let base = themeLabel;
+  const count = [...rooms.values()].filter((r) => r.name === base || r.name.startsWith(base + " · ")).length;
+  return count ? `${base} · ${count + 1}` : base;
+}
+
+function finiteIn(value, lo, hi) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : null;
+}
+
+function sanitizePresence(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const x = finiteIn(raw.x, -6, 6);
+  const y = finiteIn(raw.y, -2, 7);
+  const z = finiteIn(raw.z, -5, 5);
+  if (x === null || y === null || z === null) return null;
+  return {
+    x, y, z,
+    facingLeft: !!raw.facingLeft,
+    moving: !!raw.moving,
+    visible: raw.visible === undefined ? true : !!raw.visible,
+    pose: POSES.has(raw.pose) ? raw.pose : "idle",
+    frame: Math.max(0, Math.min(3, Math.round(Number(raw.frame) || 0))),
+    seat: typeof raw.seat === "string" ? cleanText(raw.seat, 24) : "",
+    covered: !!raw.covered,
+    rest: !!raw.rest,
+    focusLeft: Math.max(0, Math.min(180 * 60000, Math.round(Number(raw.focusLeft) || 0))),
+  };
+}
+
+function sanitizeInteract(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.kind === "lamp" || raw.kind === "box") {
+    const id = cleanText(raw.id, 48);
+    if (!id) return null;
+    const value = raw.kind === "box" ? finiteIn(raw.value, 0, 1) : (raw.value ? 1 : 0);
+    if (value === null) return null;
+    return { kind: raw.kind, id, value };
+  }
+  if (raw.kind === "hop") return { kind: "hop", id: "", value: 0 };
+  return null;
+}
+
+function publicPlayer(p) {
+  return {
+    id: p.id,
+    name: p.name,
+    avatar: p.avatar,
+    spot: p.spot,
+    covered: !!p.covered,
+    focusing: p.focusing,
+    focusSince: p.focusSince,
+    joinedAt: p.joinedAt,
+    presence: p.presence,
+  };
+}
+
+/**
+ * Room music: only http(s) audio links are accepted. NetEase Cloud Music
+ * song pages are rewritten to their public outer-mp3 endpoint (free tracks).
+ */
+function normalizeMusicUrl(input) {
+  const raw = typeof input === "string" ? input.trim() : "";
+  if (!raw || raw.length > MAX_MUSIC_URL) return "";
+  if (!/^https?:\/\//i.test(raw)) return "";
+  if (/music\.163\.com/i.test(raw) && /(?:\/song(?:[?#/]|$)|#\/song)/i.test(raw)) {
+    const match = raw.match(/[?&]id=(\d+)/);
+    if (match) return `https://music.163.com/song/media/outer/url?id=${match[1]}.mp3`;
+  }
+  return raw;
+}
+
+function musicTitle(input, url) {
+  const given = cleanText(input, 80);
+  if (given) return given;
+  if (/music\.163\.com\/song\/media\/outer/i.test(url)) return "网易云音乐";
+  try {
+    const name = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() || "");
+    const title = name.replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_+-]+/g, " ").trim();
+    if (title) return title.slice(0, 80);
+  } catch (_) { /* noop */ }
+  return "未命名曲目";
+}
+
+function musicPosition(music, now = Date.now()) {
+  if (!music) return 0;
+  const pos = music.playing ? music.position + (now - music.startedAt) / 1000 : music.position;
+  return Math.max(0, Math.round(pos * 1000) / 1000);
+}
+
+function currentTrack(music) {
+  return music && music.index >= 0 ? music.list[music.index] || null : null;
+}
+
+function publicMusic(music, now = Date.now()) {
+  if (!music) return null;
+  const track = currentTrack(music);
+  return {
+    list: music.list.map((t) => ({ id: t.id, url: t.url, title: t.title, by: t.by })),
+    index: music.index,
+    current: track ? { id: track.id, url: track.url, title: track.title, by: track.by } : null,
+    playing: music.playing,
+    position: musicPosition(music, now),
+  };
+}
+
+function globalStats() {
+  let online = 0;
+  for (const room of rooms.values()) online += room.players.size;
+  return { online, roomsCount: rooms.size };
+}
+
+function lobbySnapshot() {
+  const list = [...rooms.values()]
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      theme: r.theme,
+      tags: r.tags,
+      themeLabel: THEMES[r.theme].label,
+      count: r.players.size,
+      capacity: r.capacity,
+      custom: r.custom,
+      full: r.players.size >= r.capacity,
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh"));
+  return { ...globalStats(), capacity: CAPACITY, themes: THEMES, rooms: list };
+}
+
+function roomSnapshot(room) {
+  return {
+    id: room.id,
+    name: room.name,
+    theme: room.theme,
+    tags: room.tags, plan: room.plan, decor: room.decor,
+    themeLabel: THEMES[room.theme].label,
+    capacity: room.capacity,
+    custom: room.custom,
+    spots: room.spots,
+    interactions: room.interactions,
+    music: publicMusic(room.music),
+    players: [...room.players.values()].map(publicPlayer),
+  };
+}
+
+function sseWrite(res, event, data) {
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch (_) {
+    /* connection already gone */
+  }
+}
+
+function broadcastRoom(room) {
+  const payload = { room: roomSnapshot(room), ...globalStats() };
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "room", payload);
+  }
+}
+
+function broadcastChat(room, message) {
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "chat", message);
+  }
+}
+
+function broadcastPresence(room, p) {
+  const payload = { pid: p.id, presence: p.presence };
+  for (const peer of room.players.values()) {
+    if (peer.res && peer.id !== p.id) sseWrite(peer.res, "presence", payload);
+  }
+}
+
+function broadcastInteract(room, message) {
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "interact", message);
+  }
+}
+
+function broadcastMusic(room) {
+  const payload = { music: publicMusic(room.music) };
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "music", payload);
+  }
+}
+
+function deleteRoomIfEmpty(room) {
+  if (room.players.size > 0) return false;
+  // disband: the chat history of this session is intentionally dropped
+  room.messages.length = 0;
+  rooms.delete(room.id);
+  return true;
+}
+
+function removePlayer(room, pid) {
+  const p = room.players.get(pid);
+  if (!p) return false;
+  if (p.res) {
+    sseWrite(p.res, "bye", { reason: "left" });
+    try { p.res.end(); } catch (_) { /* noop */ }
+  }
+  room.players.delete(pid);
+  if (p.focusTimer) clearTimeout(p.focusTimer);
+  if (p.pendingTimer) clearTimeout(p.pendingTimer);
+  if (p.disconnectTimer) clearTimeout(p.disconnectTimer);
+  if (!deleteRoomIfEmpty(room)) broadcastRoom(room);
+  return true;
+}
+
+function removeByCid(cid) {
+  if (!cid) return;
+  for (const room of [...rooms.values()]) {
+    for (const p of [...room.players.values()]) {
+      if (p.cid === cid) removePlayer(room, p.id);
+    }
+  }
+}
+
+function pickFreeSpot(room) {
+  const used = new Set([...room.players.values()].map((p) => p.spot));
+  const free = room.spots.filter((s) => !used.has(s.id));
+  return free.length ? free[Math.floor(Math.random() * free.length)].id : null;
+}
+
+function sanitizeChat(text) {
+  const normalized = cleanText(text, 100000);
+  if (!normalized) return { empty: true };
+  if (Array.from(normalized).length > MAX_CHAT_LEN) return { tooLong: true };
+  const blocked = BAD_PATTERNS.some((re) => re.test(normalized));
+  if (blocked) return { text: BLESSINGS[Math.floor(Math.random() * BLESSINGS.length)], filtered: true };
+  return { text: normalized, filtered: false };
+}
+
+/* ------------------------------------------------------------------ */
+/* HTTP handling                                                       */
+/* ------------------------------------------------------------------ */
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".glb": "model/gltf-binary",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".flac": "audio/flac",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
+};
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
+}
+
+function fail(res, status, code, message) {
+  sendJson(res, status, { ok: false, error: code, message });
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > 16384) {
+        reject(Object.assign(new Error("body too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      if (!chunks.length) return resolve({});
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+        resolve(parsed);
+      } catch (_) {
+        reject(Object.assign(new Error("bad json"), { status: 400 }));
+      }
+    });
+    req.on("error", (err) => reject(err));
+  });
+}
+
+function serveStatic(req, res, pathname) {
+  let rel = decodeURIComponent(pathname);
+  // The site is 3D-only now: the root serves the 3D room page directly.
+  if (rel === "/") rel = "/scene.html";
+  let base, target;
+  if (rel.startsWith("/art/")) {
+    if (rel !== "/art/animals/cat_user_walk.png" && rel !== "/art/animals/cat_user_1x.png") {
+      res.writeHead(404);
+      return res.end("not found");
+    }
+    base = ART_DIR;
+    target = path.resolve(ART_DIR, "." + rel.slice(4));
+  } else {
+    base = PUBLIC_DIR;
+    target = path.resolve(PUBLIC_DIR, "." + rel);
+  }
+  if (target !== base && !target.startsWith(base + path.sep)) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end("forbidden");
+  }
+  fs.stat(target, (err, st) => {
+    if (err || !st.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("not found");
+    }
+    const ext = path.extname(target).toLowerCase();
+    const noStore = [".html", ".css", ".js", ".mjs"].includes(ext);
+    res.writeHead(200, {
+      "Content-Type": MIME[ext] || "application/octet-stream",
+      "Content-Length": st.size,
+      "Cache-Control": noStore ? "no-store" : "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    if (req.method === "HEAD") return res.end();
+    fs.createReadStream(target).pipe(res);
+  });
+}
+
+async function handleApi(req, res, url) {
+  const pathname = url.pathname;
+  if (req.method === "GET" && pathname === "/api/models") {
+    return sendJson(res, 200, { files: modelFiles() });
+  }
+  if (req.method === "GET" && pathname === "/api/lobby") {
+    return sendJson(res, 200, lobbySnapshot());
+  }
+  if (req.method === "GET" && pathname === "/healthz") {
+    return sendJson(res, 200, { ok: true, ...globalStats() });
+  }
+  if (req.method === "GET" && pathname === "/api/stream") {
+    return openStream(req, res, url.searchParams);
+  }
+  if (req.method === "POST" && pathname === "/api/enter") {
+    return handleEnter(req, res);
+  }
+  if (req.method === "POST" && pathname === "/api/act") {
+    return handleAction(req, res);
+  }
+  return fail(res, 404, "NOT_FOUND", "没有这个接口");
+}
+
+function openStream(req, res, params) {
+  const roomId = params.get("room") || "";
+  const pid = params.get("pid") || "";
+  const token = params.get("token") || "";
+  const room = rooms.get(roomId);
+  const player = room && room.players.get(pid);
+  if (!room || !player || !token || player.token !== token) {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    sseWrite(res, "bye", { reason: "invalid" });
+    return res.end();
+  }
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-store",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.write("retry: 1500\n\n");
+  if (player.res && player.res !== res) {
+    try { player.res.end(); } catch (_) { /* noop */ }
+  }
+  player.res = res;
+  player.connected = true;
+  if (player.pendingTimer) { clearTimeout(player.pendingTimer); player.pendingTimer = null; }
+  if (player.disconnectTimer) { clearTimeout(player.disconnectTimer); player.disconnectTimer = null; }
+  sseWrite(res, "state", {
+    room: roomSnapshot(room),
+    you: pid,
+    messages: room.messages,
+    ...globalStats(),
+  });
+  broadcastRoom(room);
+
+  const heartbeat = setInterval(() => {
+    try { res.write(": ping\n\n"); } catch (_) { /* noop */ }
+  }, 15000);
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    if (player.res !== res) return;
+    player.res = null;
+    player.connected = false;
+    player.lastSeenAt = Date.now();
+    if (!room.players.has(pid)) return;
+    player.disconnectTimer = setTimeout(() => {
+      if (room.players.get(pid) === player && !player.connected) {
+        removePlayer(room, pid);
+      }
+    }, DISCONNECT_GRACE_MS);
+  });
+}
+
+async function handleEnter(req, res) {
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
+  const mode = ["random", "room", "create"].includes(body.mode) ? body.mode : "random";
+  const avatar = Object.prototype.hasOwnProperty.call(AVATARS, body.avatar) ? body.avatar : null;
+  if (!avatar) return fail(res, 400, "BAD_AVATAR", "这只小动物不在小屋里");
+  const name = cleanText(body.name, MAX_NAME_LEN);
+  if (!name) return fail(res, 400, "BAD_NAME", "先给自己起个小名字吧");
+  const cid = typeof body.cid === "string" ? body.cid.slice(0, 64) : "";
+  if (body.cid) removeByCid(cid);
+  const total = globalStats().online;
+  if (total >= MAX_PLAYERS) return fail(res, 503, "TOO_MANY", "小屋挤满了，等一会儿再来吧");
+
+  let room;
+  if (mode === "room") {
+    room = rooms.get(String(body.roomId || ""));
+    if (!room) return fail(res, 404, "ROOM_GONE", "这间小屋已经熄灯啦");
+    if (room.players.size >= room.capacity) return fail(res, 409, "FULL", "这间小屋坐满啦，换一间试试");
+  } else if (mode === "create") {
+    if (rooms.size >= MAX_ROOMS) return fail(res, 503, "TOO_MANY_ROOMS", "小屋开得太多啦，等一间散场再开吧");
+    const theme = THEME_IDS.includes(body.theme) ? body.theme : "rain";
+    const roomName = cleanText(body.roomName, MAX_ROOM_NAME_LEN) || randomName(THEMES[theme].label);
+    let plan = null;
+    if (body.plan != null) {
+      const { validatePlan } = await plans;
+      try { plan = validatePlan(theme, body.plan, modelFiles()); }
+      catch (e) { return fail(res, 400, "BAD_LAYOUT", e.message); }
+    }
+    room = createRoom({ name: roomName, theme, custom: true, createdBy: name, tags: cleanTags(body.tags), plan, decor:(await finishes).finish(body.decor) });
+  } else {
+    const avoid = typeof body.avoidRoom === "string" ? body.avoidRoom : "";
+    const tag = cleanTags([body.tag])[0]?.toLowerCase();
+    const candidates = [...rooms.values()].filter(r => r.players.size < r.capacity && r.id !== avoid &&
+      (!tag || r.tags.some(t=>t.toLowerCase()===tag)));
+    if (!candidates.length && (tag || body.existingOnly)) {
+      return fail(res, 404, "NO_MATCH", "还没有符合条件的空位，试试其他标签或自己开一间吧");
+    }
+    if (candidates.length > 0) {
+      // prefer rooms that already have someone in them, but keep it random
+      const occupied = candidates.filter((r) => r.players.size > 0);
+      const pool = occupied.length ? occupied : candidates;
+      room = pool[Math.floor(Math.random() * pool.length)];
+    } else {
+      if (rooms.size >= MAX_ROOMS) return fail(res, 503, "TOO_MANY_ROOMS", "小屋开得太多啦，等一间散场再开吧");
+      const theme = THEME_IDS[Math.floor(Math.random() * THEME_IDS.length)];
+      room = createRoom({ name: randomName(THEMES[theme].label), theme, custom: false });
+    }
+  }
+  if (!room) return fail(res, 500, "NO_ROOM", "没有找到空位，再试一次吧");
+
+  const spotId = pickFreeSpot(room);
+  if (!spotId) return fail(res, 409, "FULL", "这间小屋坐满啦，换一间试试");
+  const spot = room.spots.find((s) => s.id === spotId);
+  const pid = crypto.randomBytes(6).toString("hex");
+  const token = crypto.randomBytes(18).toString("hex");
+  const now = Date.now();
+  const player = {
+    id: pid, cid, token, name, avatar, spot: spotId,
+    covered: !!(spot && spot.kind === "box"),
+    focusing: false, focusSince: 0, joinedAt: now,
+    lastSeenAt: now,
+    lastChatAt: 0, connected: false, res: null,
+    presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
+    pendingTimer: null, disconnectTimer: null,
+  };
+  room.players.set(pid, player);
+  player.pendingTimer = setTimeout(() => {
+    if (!player.connected && room.players.get(pid) === player) removePlayer(room, pid);
+  }, PENDING_GRACE_MS);
+
+  broadcastRoom(room);
+  return sendJson(res, 200, { ok: true, pid, token, roomId: room.id, spot: spotId });
+}
+
+async function handleAction(req, res) {
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
+  const room = rooms.get(String(body.roomId || ""));
+  if (!room) return fail(res, 404, "ROOM_GONE", "这间小屋已经熄灯啦");
+  const player = room.players.get(String(body.pid || ""));
+  const token = typeof body.token === "string" ? body.token : "";
+  if (!player || !token || player.token !== token) return fail(res, 403, "BAD_TOKEN", "你的座位好像被人挪走了，重进一下小屋吧");
+  const type = body.type;
+
+  if (type === "chat") {
+    const now = Date.now();
+    if (now - player.lastChatAt < CHAT_INTERVAL_MS) {
+      return fail(res, 429, "TOO_FAST", "慢一点，小屋的墙在听呢");
+    }
+    const result = sanitizeChat(body.text);
+    if (result.empty) return fail(res, 400, "EMPTY", "写点什么再发送吧");
+    if (result.tooLong) return fail(res, 400, "TOO_LONG", `一条消息最多 ${MAX_CHAT_LEN} 个字`);
+    player.lastChatAt = now;
+    const message = {
+      id: nextMessageId++,
+      pid: player.id,
+      name: player.name,
+      avatar: player.avatar,
+      text: result.text,
+      ts: now,
+      ...(result.filtered ? { blessing: true } : {}),
+    };
+    room.messages.push(message);
+    if (room.messages.length > 100) room.messages.shift();
+    broadcastChat(room, message);
+    return sendJson(res, 200, { ok: true, id: message.id });
+  }
+  if (type === "move") {
+    const spotId = String(body.spot || "");
+    const spot = room.spots.find((s) => s.id === spotId);
+    if (!spot) return fail(res, 400, "BAD_SPOT", "没有这个位置");
+    const occupant = [...room.players.values()].find((p) => p.spot === spotId && p.id !== player.id);
+    if (occupant) return fail(res, 409, "SPOT_TAKEN", "这个位置已经被占啦");
+    const nextCovered = spot.kind === "box";
+    if (player.spot !== spotId || player.covered !== nextCovered) {
+      player.spot = spotId;
+      player.covered = nextCovered;
+      broadcastRoom(room);
+    }
+    return sendJson(res, 200, { ok: true, spot: spotId, covered: player.covered });
+  }
+  if (type === "cover") {
+    if (player.spot !== "box") return fail(res, 400, "NOT_IN_BOX", "先钻进纸箱才能盖盖子哦");
+    const next = body.covered === undefined ? !player.covered : !!body.covered;
+    if (next !== player.covered) {
+      player.covered = next;
+      broadcastRoom(room);
+    }
+    return sendJson(res, 200, { ok: true, covered: player.covered });
+  }
+  if (type === "focus") {
+    const now = Date.now();
+    const until = Number.isFinite(body.until) ? Math.min(body.until, now + 180 * 60000) : null;
+    const on = !!body.on && (until === null || until > now);
+    clearTimeout(player.focusTimer);
+    if (on && until !== null) {
+      player.focusTimer = setTimeout(() => {
+        player.focusing = false;
+        player.focusSince = 0;
+        broadcastRoom(room);
+      }, until - now);
+    }
+    if (on !== player.focusing) {
+      player.focusing = on;
+      player.focusSince = on ? Date.now() : 0;
+      broadcastRoom(room);
+    }
+    return sendJson(res, 200, { ok: true, focusing: player.focusing, focusSince: player.focusSince });
+  }
+  if (type === "presence") {
+    const now = Date.now();
+    const presence = sanitizePresence(body.presence || body);
+    if (!presence) return fail(res, 400, "BAD_PRESENCE", "位置信息不对");
+    if (now - player.lastPresenceAt < PRESENCE_MIN_MS) {
+      return sendJson(res, 200, { ok: true, throttled: true });
+    }
+    player.lastPresenceAt = now;
+    player.presence = presence;
+    broadcastPresence(room, player);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (type === "interact") {
+    const now = Date.now();
+    const data = sanitizeInteract(body);
+    if (!data) return fail(res, 400, "BAD_INTERACT", "不支持的互动");
+    if (now - player.lastInteractAt < INTERACT_MIN_MS) {
+      return sendJson(res, 200, { ok: true, throttled: true });
+    }
+    player.lastInteractAt = now;
+    const key = data.kind === "hop" ? null : `${data.kind}:${data.id}`;
+    if (key) room.interactions[key] = data.value;
+    broadcastInteract(room, { pid: player.id, name: player.name, ...data });
+    return sendJson(res, 200, { ok: true });
+  }
+  if (type === "music") {
+    const now = Date.now();
+    const action = String(body.action || "");
+    if (!room.music) room.music = { list: [], index: -1, playing: false, position: 0, startedAt: 0 };
+    const m = room.music;
+
+    if (action === "add") {
+      if (now - player.lastMusicAt < MUSIC_MIN_MS) {
+        return fail(res, 429, "TOO_FAST", "慢一点，刚加过一首");
+      }
+      const url = normalizeMusicUrl(body.url);
+      if (!url) return fail(res, 400, "BAD_MUSIC", "请贴一个 http(s) 开头的音频链接");
+      if (m.list.length >= 30) return fail(res, 400, "LIST_FULL", "播放列表满啦（最多 30 首）");
+      player.lastMusicAt = now;
+      m.list.push({
+        id: nextTrackId++,
+        url,
+        title: musicTitle(body.title, url),
+        by: player.name,
+        byPid: player.id,
+      });
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, id: m.list[m.list.length - 1].id, music: publicMusic(m, now) });
+    }
+
+    if (action === "play") {
+      if (!m.list.length) return fail(res, 400, "EMPTY_LIST", "播放列表还是空的，先加一首歌");
+      if (body.id !== undefined) {
+        const i = m.list.findIndex((t) => t.id === Number(body.id));
+        if (i < 0) return fail(res, 404, "NO_TRACK", "这首歌已经不在列表里了");
+        m.index = i;
+        m.playing = true;
+        m.position = 0;
+        m.startedAt = now;
+      } else if (m.index < 0) {
+        m.index = 0;
+        m.playing = true;
+        m.position = 0;
+        m.startedAt = now;
+      } else if (!m.playing) {
+        m.playing = true;
+        m.startedAt = now;
+      } else {
+        return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+      }
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "pause") {
+      if (m.playing) {
+        m.position = musicPosition(m, now);
+        m.playing = false;
+        m.startedAt = 0;
+        broadcastMusic(room);
+      }
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "next" || action === "prev") {
+      if (!m.list.length) return fail(res, 400, "EMPTY_LIST", "播放列表还是空的");
+      const current = currentTrack(m);
+      // Several tabs may report "ended" at once; only the first one moves on.
+      if (body.from !== undefined && current && Number(body.from) !== current.id) {
+        return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+      }
+      const delta = action === "next" ? 1 : -1;
+      m.index = m.index < 0
+        ? (delta > 0 ? 0 : m.list.length - 1)
+        : ((m.index + delta) % m.list.length + m.list.length) % m.list.length;
+      m.playing = true;
+      m.position = 0;
+      m.startedAt = now;
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "remove") {
+      const i = m.list.findIndex((t) => t.id === Number(body.id));
+      if (i < 0) return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+      m.list.splice(i, 1);
+      if (!m.list.length) {
+        m.index = -1;
+        m.playing = false;
+        m.position = 0;
+        m.startedAt = 0;
+      } else if (i < m.index) {
+        m.index -= 1;
+      } else if (i === m.index) {
+        if (m.index >= m.list.length) m.index = 0;
+        m.position = 0;
+        if (m.playing) m.startedAt = now;
+      }
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "clear") {
+      m.list = [];
+      m.index = -1;
+      m.playing = false;
+      m.position = 0;
+      m.startedAt = 0;
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    return fail(res, 400, "BAD_ACTION", "不支持的音乐操作");
+  }
+  if (type === "leave") {
+    removePlayer(room, player.id);
+    return sendJson(res, 200, { ok: true, ...globalStats() });
+  }
+  return fail(res, 400, "BAD_ACTION", "不支持的操作");
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = new URL(req.url, "http://localhost"); } catch (_) {
+    return fail(res, 400, "BAD_URL", "bad url");
+  }
+  if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") {
+    return handleApi(req, res, url).catch((err) => {
+      console.error("api error:", err && err.message);
+      if (!res.headersSent) fail(res, 500, "INTERNAL", "小屋的电灯闪了一下，再试试");
+    });
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end("method not allowed");
+  }
+  try {
+    return serveStatic(req, res, url.pathname);
+  } catch (_) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end("bad path");
+  }
+});
+
+// Sweep players who never managed to connect or whose tab vanished.
+const sweeper = setInterval(() => {
+  const now = Date.now();
+  for (const room of [...rooms.values()]) {
+    for (const p of [...room.players.values()]) {
+      if (!p.connected && !p.pendingTimer && now - p.lastSeenAt > DISCONNECT_GRACE_MS) {
+        removePlayer(room, p.id);
+      }
+    }
+  }
+}, 5000);
+sweeper.unref();
+
+function start() {
+  server.listen(PORT, HOST, () => {
+    console.log(`灯下小屋 ready: http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
+  });
+}
+
+if (require.main === module) {
+  process.on("SIGINT", () => {
+    for (const room of rooms.values()) {
+      for (const p of room.players.values()) {
+        if (p.res) { try { p.res.end(); } catch (_) { /* noop */ } }
+      }
+    }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500).unref();
+  });
+  start();
+}
+
+module.exports = { server, start, rooms, SPOTS, THEME_SPOTS, THEMES, AVATARS };
