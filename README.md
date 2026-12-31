@@ -31,7 +31,7 @@
   - `shelf` 燕麦小屋：两面墙都靠书架（后墙 + 左墙），中间是扶手椅、茶几和落地灯，右前方纸箱。
   - 每间房的壁纸（点/条纹/星星/太阳/木板）、窗户所在墙和大小、壁饰图案、串灯位置与灯色也都不一样。
 - **多人联机同步**：`public/peers.js` 为同房其他成员各渲染一只青柠猫，按真实时间插值移动并同步姿态、朝向、隐藏状态；本地每 100ms 上报一次 `presence`（状态变化即时上报，前端 70ms 合并），家具互动走 `interact` 事件与房间共享状态，新进房可立刻看到当前所有人的猫和已开关的灯/纸箱。同步与插值由定时器驱动，切到后台标签页也不会停摆。
-- **房间播放器（唱片机家具）**：每个主题房间右前方摆着一台唱片机。**单击**唱片机打开播放列表面板；**双击**它播放或暂停，播放时黑胶转盘会转。面板里可以贴 http(s) 音频直链（mp3 / m4a / ogg / wav / flac）或网易云歌曲链接加入播放列表（最多 30 首，可多首排队、点列表切歌、× 删除）；播放、暂停、切歌、进度会同步给同房所有人，新进房自动跟上当前进度，一首播完自动下一首（列表循环）。浏览器拦截自动播放时点一下面板里的「点击收听」。也可以把 mp3 放进 `public/music/`，用 `http://你的地址/music/xxx.mp3` 作为链接分享。仅支持能直接播放的音频链接，VIP/版权受限或需要登录的歌曲可能播放失败。
+- **房间唱片机（VRChat 风格共享播放器）**：每个主题房间右前方摆着一台唱片机。**单击**它打开面板，**双击**它播放或暂停（播放时黑胶会转）。面板里有：显示当前歌名/点播人/状态（播放中、缓冲中、已暂停、无法播放）的转盘卡、**可拖动进度条**（当前时间/总时长）、上一首/播放暂停/下一首、**列表循环 🔁 / 单曲循环 🔂**、**本机音量滑块与静音**（只影响自己，存在本地）、共享**播放队列**（最多 30 首，点歌名切歌、× 移除）以及「加入队列」和「加入并播放」。支持粘贴 http(s) 音频直链（mp3 / m4a / ogg / wav / flac）、网易云歌曲链接或网易云 iframe 插件代码（自动取歌 id 转外链）。播放、暂停、跳转进度、切歌、循环模式和队列都会实时同步给同房所有人，新进房自动跟上进度；一首播完按循环模式切下一首或重播。浏览器拦截自动播放时按钮会变成「点击收听」。也可以把 mp3 放进 `public/music/` 用 `http://你的地址/music/xxx.mp3` 分享。网易云只有能免费播放的歌曲外链有效，VIP/付费或版权受限会提示「无法播放」。
 - **3D 旋转观察**：three.js 在浏览器里实时建模；全屏画布，计时和同房面板可收起。拖动旋转、滚轮或双指缩放、`R` 重置视角、`H` 隐藏提示。几何体按设备分辨率渲染并开启抗锯齿（DPR 上限 2），像素纹理仍保持 NearestFilter，旋转时边缘不再锯齿、不再发糊。
 - **手绘青柠猫**保留原有青柠配色和白胡须。点猫冒出昵称，双击跳一下。点地板或地毯移动，途中可换目标，空中先落地。点书桌、茶几、床、扶手椅、圆凳、坐垫可跳上去。休息时会坐下、揣手、睡觉，姿势改变时角色尺寸保持不变。
 - **避障**由 `public/navigation.mjs` 对每个主题的家具占地外扩猫身半宽，搜索可达地面并逐段检查捷径。无法直达的落点取附近可达位置。下床和出箱回到起跳点。角色纸片只绕竖轴旋转，俯视时补偿高度。
@@ -146,7 +146,7 @@ CatLamp/
 ## 服务端说明
 
 - 默认 `HOST=127.0.0.1`、`PORT=5181`，可用环境变量覆盖。
-- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / next / prev / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
+- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
 - 服务端重启会清空房间和聊天，本机今日记录保留。以后要做在线时长、礼物、装扮、跨会话存档，再引入 SQLite。
 - 只有青柠猫的原图和行走图通过 /art/ 提供。历史素材不对外提供。
 - 目前适合本机或可信局域网使用。没有账号、跨设备记录、私密房间或房主管理功能。浏览器回归检查使用 Chromium 内核，尚未在 Safari、Firefox 和真实手机上验证。

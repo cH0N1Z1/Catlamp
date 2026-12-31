@@ -295,14 +295,29 @@ function publicPlayer(p) {
  * Room music: only http(s) audio links are accepted. NetEase Cloud Music
  * song pages are rewritten to their public outer-mp3 endpoint (free tracks).
  */
+function neteaseSongId(raw) {
+  if (!/music\.163\.com/i.test(raw)) return "";
+  // Outchain player: iframe embed snippet or the player URL itself (type=2 is a song).
+  if (/outchain\/player/i.test(raw)) {
+    const id = raw.match(/[?&]id=(\d+)/);
+    const type = raw.match(/[?&]type=(\d+)/);
+    if (id && (!type || type[1] === "2")) return id[1];
+    return "";
+  }
+  // Song page: /song?id=..., /#/song?id=..., y.music.163.com/m/song?id=...
+  if (/\/song(?:[?#/]|$)|#\/song/i.test(raw)) {
+    const id = raw.match(/[?&]id=(\d+)/);
+    return id ? id[1] : "";
+  }
+  return "";
+}
+
 function normalizeMusicUrl(input) {
   const raw = typeof input === "string" ? input.trim() : "";
   if (!raw || raw.length > MAX_MUSIC_URL) return "";
+  const songId = neteaseSongId(raw);
+  if (songId) return `https://music.163.com/song/media/outer/url?id=${songId}.mp3`;
   if (!/^https?:\/\//i.test(raw)) return "";
-  if (/music\.163\.com/i.test(raw) && /(?:\/song(?:[?#/]|$)|#\/song)/i.test(raw)) {
-    const match = raw.match(/[?&]id=(\d+)/);
-    if (match) return `https://music.163.com/song/media/outer/url?id=${match[1]}.mp3`;
-  }
   return raw;
 }
 
@@ -336,6 +351,7 @@ function publicMusic(music, now = Date.now()) {
     index: music.index,
     current: track ? { id: track.id, url: track.url, title: track.title, by: track.by } : null,
     playing: music.playing,
+    repeat: music.repeat === "one" ? "one" : "all",
     position: musicPosition(music, now),
   };
 }
@@ -903,7 +919,7 @@ async function handleAction(req, res) {
   if (type === "music") {
     const now = Date.now();
     const action = String(body.action || "");
-    if (!room.music) room.music = { list: [], index: -1, playing: false, position: 0, startedAt: 0 };
+    if (!room.music) room.music = { list: [], index: -1, playing: false, position: 0, startedAt: 0, repeat: "all" };
     const m = room.music;
 
     if (action === "add") {
@@ -911,7 +927,7 @@ async function handleAction(req, res) {
         return fail(res, 429, "TOO_FAST", "慢一点，刚加过一首");
       }
       const url = normalizeMusicUrl(body.url);
-      if (!url) return fail(res, 400, "BAD_MUSIC", "请贴一个 http(s) 开头的音频链接");
+      if (!url) return fail(res, 400, "BAD_MUSIC", "请贴音频直链、网易云歌曲链接或网易云 iframe 播放器代码");
       if (m.list.length >= 30) return fail(res, 400, "LIST_FULL", "播放列表满啦（最多 30 首）");
       player.lastMusicAt = now;
       m.list.push({
@@ -993,6 +1009,23 @@ async function handleAction(req, res) {
         m.position = 0;
         if (m.playing) m.startedAt = now;
       }
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "seek") {
+      const track = currentTrack(m);
+      if (!track) return fail(res, 404, "NO_TRACK", "现在还没有歌在放");
+      const pos = Number(body.position);
+      if (!Number.isFinite(pos) || pos < 0) return fail(res, 400, "BAD_POSITION", "进度不对");
+      m.position = Math.min(pos, 24 * 3600);
+      m.startedAt = now;
+      broadcastMusic(room);
+      return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
+    }
+
+    if (action === "repeat") {
+      m.repeat = body.mode === "one" ? "one" : "all";
       broadcastMusic(room);
       return sendJson(res, 200, { ok: true, music: publicMusic(m, now) });
     }

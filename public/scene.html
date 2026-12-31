@@ -65,26 +65,42 @@
     <div id="log"></div>
     <small id="storage-note">完成整轮专注后自动记在本机。</small>
   </section>
-  <section id="music" class="sheet floating" hidden aria-label="房间播放器">
-    <div class="row"><h2>房间播放器</h2><button class="close" type="button" aria-label="收起播放器">×</button></div>
-    <div id="music-now">
-      <strong id="music-now-title">还没有在播放</strong>
-      <span id="music-now-by"></span>
-      <div class="row music-controls">
-        <button id="music-prev" type="button" aria-label="上一首" disabled>⏮</button>
-        <button id="music-toggle" type="button" class="primary" disabled>播放</button>
-        <button id="music-next" type="button" aria-label="下一首" disabled>⏭</button>
+  <section id="music" class="sheet floating" hidden aria-label="房间唱片机">
+    <div class="row"><h2>唱片机</h2><button class="close" type="button" aria-label="收起播放器">×</button></div>
+    <div id="music-deck">
+      <div id="music-cover" aria-hidden="true"><i></i></div>
+      <div id="music-now">
+        <strong id="music-now-title">还没有在播放</strong>
+        <span id="music-now-by">在下面贴一个音频链接，或双击房间里的唱片机</span>
       </div>
     </div>
+    <div id="music-progress">
+      <input id="music-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="播放进度" disabled>
+      <div class="music-times"><span id="music-cur">0:00</span><span id="music-dur">--:--</span></div>
+    </div>
+    <div class="row music-controls">
+      <button id="music-prev" type="button" aria-label="上一首" title="上一首" disabled>⏮</button>
+      <button id="music-toggle" type="button" class="primary" disabled>播放</button>
+      <button id="music-next" type="button" aria-label="下一首" title="下一首" disabled>⏭</button>
+      <button id="music-repeat" type="button" aria-label="循环模式" aria-pressed="false" title="列表循环" disabled>🔁</button>
+    </div>
+    <div class="row music-volume">
+      <button id="music-mute" type="button" aria-label="静音" aria-pressed="false" title="静音">🔊</button>
+      <input id="music-volume" type="range" min="0" max="100" value="80" step="1" aria-label="音量">
+      <span id="music-volume-num">80</span>
+    </div>
     <hr>
-    <div class="row"><strong>播放列表</strong><span id="music-count"></span></div>
-    <ol id="music-list" aria-label="播放列表"></ol>
+    <div class="row"><strong>播放队列</strong><span id="music-count"></span></div>
+    <ol id="music-list" aria-label="播放队列"></ol>
     <form id="music-form">
-      <label>添加歌曲<input id="music-url" placeholder="粘贴 mp3 / m4a 音频直链，或网易云歌曲链接" autocomplete="off" maxlength="500"></label>
+      <label>音乐链接<input id="music-url" placeholder="mp3 等音频直链，或网易云歌曲链接 / 插件代码" autocomplete="off" maxlength="500"></label>
       <label>歌曲名（可选）<input id="music-name" placeholder="留空自动取文件名" maxlength="80" autocomplete="off"></label>
-      <button class="wide" type="submit">加入播放列表</button>
+      <div class="music-add-row">
+        <button class="wide" type="submit">加入队列</button>
+        <button class="primary wide" type="button" id="music-add-play">加入并播放</button>
+      </div>
     </form>
-    <small id="music-note" role="status">双击房间里的唱片机可以播放或暂停；播放列表和进度会同步给房间里的每个人。</small>
+    <small id="music-note" role="status">单击房间里的唱片机打开面板，双击播放或暂停；进度、队列和循环模式都同步给房间里的每个人。</small>
     <div id="music-feedback" role="status"></div>
   </section>
   <section id="social" class="sheet floating" hidden aria-label="一起自习">

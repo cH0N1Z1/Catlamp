@@ -141,6 +141,8 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
       await sleep(560);
       await run(`$('music-url').value = ${toneUrl}; $('music-name').value = '第二首'; $('music-form').requestSubmit()`);
       await waitUntil("__scene.getMusic().listLength === 2 && document.querySelectorAll('#music-list li').length === 2", "播放列表显示两首歌");
+      await sleep(300);
+      await shot('music-panel.png');
       await run("$('music').querySelector('.close').click()");
       await waitUntil("document.getElementById('music').hidden", "收起播放器面板");
       await clickAt(recordPoint.x, recordPoint.y);
@@ -154,6 +156,27 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
       await waitUntil("__scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'", "双击唱片机暂停");
       for (let i = 0; i < 60 && !(await other("return __scene.getMusic().playing === false")); i++) await sleep(100);
       check("播放与暂停状态同步给双方", await other("return __scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'"));
+      // VRChat-style player extras: local volume / mute, shared repeat mode, shared seek.
+      await run("const v=$('music-volume'); v.value='40'; v.dispatchEvent(new Event('input',{bubbles:true}))");
+      check("音量滑块只改本机", await run("return __scene.getMusic().volume === 40 && $('music-volume-num').textContent === '40'") && (await other("return __scene.getMusic().volume")) === 80);
+      await run("$('music-mute').click()");
+      check("静音开关", await run("return __scene.getMusic().muted === true && $('music-mute').textContent === '🔇'"));
+      await run("$('music-mute').click()");
+      check("取消静音", await run("return __scene.getMusic().muted === false"));
+      await run("$('music-repeat').click()");
+      await waitUntil("__scene.getMusic().repeat === 'one' && document.getElementById('music-repeat').getAttribute('aria-pressed') === 'true'", "切换到单曲循环");
+      for (let i = 0; i < 60 && !(await other("return __scene.getMusic().repeat === 'one'")); i++) await sleep(100);
+      check("循环模式同步给双方", await other("return __scene.getMusic().repeat === 'one' && document.getElementById('music-repeat').textContent === '🔂'"));
+      await run("$('music-repeat').click()");
+      await waitUntil("__scene.getMusic().repeat === 'all'", "切回列表循环");
+      const canSeek = await (async () => { for (let i = 0; i < 50; i++) { if (await run("return !$('music-seek').disabled && Number($('music-seek').max) > 0")) return true; await sleep(100); } return false; })();
+      check("音频加载后进度条可用", canSeek);
+      if (canSeek) {
+        const seekTarget = await run("const s=$('music-seek'); const t=Math.round(Number(s.max)*0.5*10)/10; s.value=String(t); s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new Event('change',{bubbles:true})); return t;");
+        await waitUntil(`Math.abs(__scene.getMusic().position - ${seekTarget}) < 0.5`, "拖动进度条跳转");
+        for (let i = 0; i < 60 && !(await other(`return Math.abs(__scene.getMusic().position - ${seekTarget}) < 0.5`)); i++) await sleep(100);
+        check("进度跳转同步给双方", await other(`return Math.abs(__scene.getMusic().position - ${seekTarget}) < 0.5`));
+      }
       await clickAt(recordPoint.x, recordPoint.y);
       await waitUntil("!document.getElementById('music').hidden", "再次单击打开播放器面板");
       await run("document.querySelectorAll('#music-list .music-pick')[1].click()");

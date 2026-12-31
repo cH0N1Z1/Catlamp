@@ -332,18 +332,48 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
   #edit-note { font-size:11px; }
 }
 
-/* Room music player (record player furniture panel) */
-#music-now { margin-top: 10px; }
+/* Room record player (VRChat-style player panel) */
+#music-deck { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+#music-cover {
+  position: relative; flex: none; width: 54px; height: 54px; border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #2f2b2a 0 2px, #3a3533 2px 3.5px);
+  box-shadow: inset 0 0 0 3px #4a443f, 0 2px 6px rgba(70, 50, 40, .28), inset 0 0 0 12px #2b2726;
+}
+#music-cover i {
+  position: absolute; inset: 50% auto auto 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px;
+  border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #f6efdf;
+}
+#music-cover.spinning { animation: disc-spin 2.4s linear infinite; }
+@keyframes disc-spin { to { transform: rotate(360deg); } }
+#music-now { min-width: 0; flex: 1; }
 #music-now strong { display: block; font-size: 15px; color: var(--green); overflow-wrap: anywhere; }
 #music-now-by { display: block; min-height: 16px; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.music-controls { justify-content: center; gap: 8px; margin-top: 10px; }
-.music-controls button { min-width: 46px; }
+#music-now-by.err { color: #973d2a; }
+#music-now-by.warn { color: #a66a1f; }
+#music-progress { margin-top: 12px; }
+#music-progress input[type=range], .music-volume input[type=range] {
+  flex: 1; width: 100%; height: 18px; margin: 0; padding: 0; border: 0; background: transparent;
+  accent-color: var(--green); cursor: pointer;
+}
+#music-progress input[type=range]:disabled { cursor: default; opacity: .55; }
+.music-times { display: flex; justify-content: space-between; margin-top: 2px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.music-controls { justify-content: center; align-items: center; gap: 8px; margin-top: 10px; }
+.music-controls button { min-width: 44px; height: 38px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; }
+.music-controls #music-toggle { min-width: 78px; }
+.music-controls button[aria-pressed=true] { background: #e2eddf; box-shadow: inset 0 0 0 1px #b7d3b0; }
+#music-repeat { font-size: 16px; line-height: 1; }
+.music-volume { justify-content: flex-start; align-items: center; gap: 8px; margin-top: 8px; }
+#music-mute { padding: 4px 8px; border-radius: 10px; font-size: 15px; line-height: 1.2; background: transparent; }
+#music-volume { flex: 1; }
+#music-volume-num { min-width: 22px; text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.music-add-row { display: flex; gap: 8px; margin-top: 10px; }
+.music-add-row button { flex: 1; padding: 10px 6px; }
 #music-list {
   list-style: none; margin: 8px 0 0; padding: 0; max-height: 26dvh;
   overflow: auto; scrollbar-width: thin;
 }
 #music-list:empty::after {
-  content: "还没有歌，在下面贴一个音频链接加进来吧。";
+  content: "队列还是空的，在下面贴一个音频链接加进来吧。";
   display: block; padding: 6px 0; color: var(--muted); font-size: 13px;
 }
 #music-list li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px dashed #d7cbb8; }
@@ -355,8 +385,12 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 #music-list .music-pick b { font-weight: 600; overflow-wrap: anywhere; }
 #music-list .music-pick small { color: var(--muted); font-size: 11px; white-space: nowrap; }
 #music-list li.on .music-pick { background: #e2eddf; color: var(--green); }
+#music-list li.on .music-pick b::after { content: " ♪"; font-size: 11px; }
 #music-list .music-del { padding: 2px 8px; border-radius: 8px; background: #efe9da; color: var(--muted); font-size: 14px; line-height: 1.3; }
-#music-form { margin-top: 8px; }
+#music-form { margin-top: 10px; }
+#music-form label { display: block; margin: 10px 0 0; }
+#music-form input { display: block; width: 100%; margin-top: 5px; }
+.music-add-row { display: flex; gap: 8px; margin-top: 12px; }
 #music-feedback:not(:empty) { margin-top: 8px; color: #973d2a; font-size: 13px; }
 
 /* Account area inside the social panel */
