@@ -30,8 +30,11 @@ function createSprite(atlas) {
   const texNormal = paperTexture(atlas, false);
   const texFlipped = paperTexture(atlas, true);
   const material = new THREE.MeshLambertMaterial({
-    emissive: 0xffffff, emissiveIntensity: 0.24, emissiveMap: texNormal,
+    emissive: 0xffffff, emissiveIntensity: 0.24,
+    // map and emissiveMap must start on the same atlas, or the emissive layer
+    // ghosts a mirrored frame on top of the visible one for right-facing cats.
     map: texFlipped,
+    emissiveMap: texFlipped,
     transparent: true, alphaTest: 0.25,
     depthWrite: true, depthTest: true, toneMapped: false,
   });
@@ -52,7 +55,6 @@ function paperShadow() {
     new THREE.MeshBasicMaterial({ color: 0x4a3528, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }),
   );
   mesh.rotation.x = -Math.PI / 2;
-  mesh.scale.set(1, 0.52, 1);
   mesh.renderOrder = 1;
   return mesh;
 }
@@ -91,7 +93,7 @@ export function createPeerCats(scene, getSelfState) {
     it.texFlipped.offset.x = (index + 1) / frameCount;
     // The normal atlas faces left (same as paperAnimals.js), flipped faces right.
     const map = it.facingLeft ? it.texNormal : it.texFlipped;
-    if (it.material.map !== map) {
+    if (it.material.map !== map || it.material.emissiveMap !== map) {
       it.material.map = map;
       it.material.emissiveMap = map;
     }
@@ -159,25 +161,20 @@ export function createPeerCats(scene, getSelfState) {
   }
 
   function advance(it, now) {
-    const elapsed = Math.min(0.35, Math.max(0, (now - (it.lastStepAt || now)) / 1000));
+    const elapsed = Math.min(0.35, Math.max(0.001, (now - (it.lastStepAt || now)) / 1000));
     it.lastStepAt = now;
-    const dx = it.target.x - it.pos.x;
-    const dz = it.target.z - it.pos.z;
-    const dist = Math.hypot(dx, dz);
-    const dy = it.target.y - it.pos.y;
-    const step = 2.6 * elapsed;
-    let walking = it.moving || dist > 0.12;
-    if (dist <= Math.max(step, 0.015)) {
-      it.pos.x = it.target.x;
-      it.pos.z = it.target.z;
-    } else {
-      it.pos.x += (dx / dist) * Math.min(step, dist);
-      it.pos.z += (dz / dist) * Math.min(step, dist);
-      walking = true;
-    }
-    it.pos.y += Math.abs(dy) < 0.02 ? dy : Math.sign(dy) * Math.min(Math.abs(dy), 5 * elapsed);
-    if (dist < 0.12 && !it.moving) walking = false;
-    return walking;
+    // Exponential smoothing: glide toward the target proportionally to the
+    // remaining distance, so frequent presence updates never produce the
+    // stop-and-go stutter of a fixed-speed chase.
+    const glide = 1 - Math.exp(-11 * elapsed);
+    const dx = (it.target.x - it.pos.x) * glide;
+    const dz = (it.target.z - it.pos.z) * glide;
+    const dy = (it.target.y - it.pos.y) * glide;
+    it.pos.x += dx;
+    it.pos.z += dz;
+    it.pos.y += Math.abs(dy) < 0.004 ? it.target.y - it.pos.y : dy;
+    const remain = Math.hypot(it.target.x - it.pos.x, it.target.z - it.pos.z);
+    return it.moving || remain > 0.04;
   }
 
   function updatePresence(pid, presence) {
@@ -265,7 +262,7 @@ export function createPeerCats(scene, getSelfState) {
       it.sprite.updateMatrixWorld();
       it.shadow.visible = it.visible && !walking && hop < 0.02;
       it.shadow.position.set(it.pos.x, it.pos.y + 0.004, it.pos.z);
-      it.shadow.scale.set(1.05, 0.52, 1);
+      it.shadow.scale.set(1.05, 1, 1);
 
       if (!it.bubble.hidden && now >= it.bubbleUntil) it.bubble.hidden = true;
       if (!it.card.hidden && now >= it.cardUntil) it.card.hidden = true;

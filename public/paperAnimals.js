@@ -38,7 +38,9 @@ function paperShadow() {
     new THREE.MeshBasicMaterial({ color: 0x4a3528, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false }),
   );
   mesh.rotation.x = -Math.PI / 2;
-  mesh.scale.set(1, 0.52, 1);
+  // Keep ground rings/shadows perfectly round: perspective already flattens
+  // them correctly at any camera pitch, a pre-squashed ellipse stays wrong
+  // once the camera orbits.
   mesh.renderOrder = 1;
   return mesh;
 }
@@ -283,13 +285,13 @@ export function createPaperAnimals(scene) {
       it.sprite.scale.set(it.baseW * it.scale, it.baseH * it.scale / Math.sin(phi), 1);
       it.shadow.visible = it.visible && !it.frozen;
       it.shadow.position.set(it.pos.x, it.pos.y + 0.004, it.pos.z);
-      it.shadow.scale.set(Math.min(1, (it.baseW * it.scale) / 1.9) * 1.05, 0.52, 1);
+      it.shadow.scale.set(Math.min(1, (it.baseW * it.scale) / 1.9) * 1.05, 1, 1);
       it.selected = selectedKind === it.spec.kind;
       it.ring.visible = it.visible && !it.frozen && it.selected && it.moving;
       if (it.ring.visible) {
         it.ring.position.set(it.pos.x, it.pos.y + 0.012, it.pos.z);
         const s = it.baseW * it.scale * 0.88;
-        it.ring.scale.set(s, s * 0.55, 1);
+        it.ring.scale.set(s, s, 1);
         it.ring.material.opacity = 0.6 + 0.24 * Math.sin(time * 4.5);
       }
     }
