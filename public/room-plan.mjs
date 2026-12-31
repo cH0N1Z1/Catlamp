@@ -25,8 +25,18 @@ export function catalog(theme, files) {
 }
 
 export function originalPlan(theme) {
-  return layoutFor(theme).filter(t=>!['deskDecor','lamp','recordPlayer','tv'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
+  return layoutFor(theme).filter(t=>!['deskDecor','lamp','recordPlayer'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
 }
+
+// The wall-mounted TV may slide along any wall. Which wall a facing implies.
+function tvWall(ry) {
+  const m = ((Math.round(ry/(Math.PI/2)) % 4) + 4) % 4;
+  if (m === 0) return { axis:'z', v:-4.93, max:3.7 };
+  if (m === 2) return { axis:'z', v:4.93, max:3.7 };
+  if (m === 1) return { axis:'x', v:-5.93, max:2.7 };
+  return { axis:'x', v:5.93, max:2.7 };
+}
+export { tvWall };
 
 export const baseId = id => id.replace(/^copy:[0-9]{1,3}:/,'');
 export const snapped = n => Math.round(n*4)/4;
@@ -43,7 +53,7 @@ export function expandPlan(theme, plan, files) {
     if (!spec || used.has(id) || ![x,z,ry].every(Number.isFinite) || Math.abs(ry)>7 ||
         Math.abs(x)>6 || Math.abs(z)>5) throw Error('家具缺失或位置无效，请重新布置');
     const original=spec.x===x && spec.z===z && id===base;
-    if(!original && (snapped(x)!==x || snapped(z)!==z)) throw Error('请按网格摆放');
+    if(!original && base!=='tv' && (snapped(x)!==x || snapped(z)!==z)) throw Error('请按网格摆放');
     used.add(id);
     result.push({...spec,id,x,z,ry,owner:id});
     if (base === 'desk') {
@@ -92,6 +102,16 @@ export function validatePlan(theme, plan, files) {
   const changed = a => !originals.some(b=>a.id===b.id && a.x===b.x && a.z===b.z && a.ry===b.ry);
   for (const a of items.filter(changed)) {
     if (Math.abs(a.x)+a.w > 6.001 || Math.abs(a.z)+a.h > 5.001) throw Error(a.label+'超出地板了');
+
+    // The TV hangs on a wall: it must sit on one of the four wall lines and
+    // face the room interior, sliding along that wall only.
+    if (a.type==='tv') {
+      const wall = tvWall(a.ry);
+      const along = wall.axis==='z' ? a.x : a.z;
+      const fixed = wall.axis==='z' ? a.z : a.x;
+      if (fixed !== wall.v || Math.abs(along) > wall.max)
+        throw Error('电视机只能挂在墙上，拖到墙边即可');
+    }
 
     for (const b of items) {
       // Rugs lie under furniture and the wall-mounted TV hangs above it, so

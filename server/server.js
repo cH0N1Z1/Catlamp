@@ -633,6 +633,13 @@ function broadcastVideo(room) {
   }
 }
 
+function broadcastPlan(room) {
+  const payload = { plan: room.plan || null, decor: room.decor || null };
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "plan", payload);
+  }
+}
+
 /* Fireworks are ephemeral: relay the burst to everyone except its sender. */
 function broadcastFirework(room, payload, exceptPid) {
   for (const p of room.players.values()) {
@@ -1117,6 +1124,18 @@ async function handleAction(req, res) {
   const token = typeof body.token === "string" ? body.token : "";
   if (!player || !token || player.token !== token) return fail(res, 403, "BAD_TOKEN", "你的座位好像被人挪走了，重进一下小屋吧");
   const type = body.type;
+
+  if (type === "plan") {
+    if (room.createdBy !== player.name) return fail(res, 403, "NOT_HOST", "只有房主能重新布置小屋哦");
+    if (body.plan == null) return fail(res, 400, "BAD_LAYOUT", "布置内容为空");
+    const { validatePlan } = await plans;
+    try { room.plan = validatePlan(room.theme, body.plan, modelFiles()); }
+    catch (e) { return fail(res, 400, "BAD_LAYOUT", e.message); }
+    room.decor = (await finishes).finish(body.decor);
+    broadcastPlan(room);
+    broadcastRoom(room);
+    return sendJson(res, 200, { ok: true });
+  }
 
   if (type === "chat") {
     const now = Date.now();

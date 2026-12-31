@@ -17,7 +17,7 @@ async function request(url, data) {
   return result;
 }
 
-export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onFirework, onSelf }) {
+export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onFirework, onPlan, onSelf }) {
   let stream, credentials, room, busy = false;
   let syncChain = Promise.resolve();
   let pendingPresence = null, presenceTimer = 0, lastPresenceSent = 0, lastInteractSent = 0;
@@ -285,7 +285,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
   }
 
   function connect(session) {
-    el('decorate').hidden=true;
+    el('decorate').hidden = false; // joinTheme decides visibility for the room
     credentials = session;
     onSelf?.(credentials.pid);
     const { pid, token, roomId } = session;
@@ -310,6 +310,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
       reloadForVersion(version);
     });
     on('room', data => renderRoom(data.room));
+    on('plan', data => onPlan?.(data.plan ?? null, data.decor ?? null));
     on('chat', m => chat(m));
     on('presence', data => onPresence?.(data.pid, data.presence));
     on('interact', data => onInteract?.(data));
@@ -365,7 +366,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
       saveSession(session);
       connect(session);
     } catch (e) { error(e); }
-    finally { busy = false; el('decorate').hidden=!!credentials; }
+    finally { busy = false; el('decorate').hidden = false; }
   }
 
   window.addEventListener('pagehide', () => {
@@ -427,6 +428,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
   const actMusic = (action, data = {}) => act('music', { action, ...data });
   const actVideo = (action, data = {}) => act('video', { action, ...data });
   const actFirework = (data = {}) => act('firework', data);
+  const actPlan = (plan, decor) => act('plan', { plan, decor });
 
   return {
     syncFocus,
@@ -435,6 +437,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     actMusic,
     actVideo,
     actFirework,
+    actPlan,
     open() {
       el('unread').hidden = true;
       if (!credentials) {

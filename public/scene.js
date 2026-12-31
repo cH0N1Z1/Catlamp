@@ -474,7 +474,10 @@ function resize() {
   const h = window.innerHeight;
   const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
   renderer.setPixelRatio(dpr);
-  renderer.setSize(w, h, false);
+  // updateStyle=true keeps the canvas CSS size in lockstep with the drawing
+  // buffer. Relying on 100vw/100vh drifts on mobile browsers where 100vh
+  // includes the URL bar, which stretched the DOM video overlay off the TV.
+  renderer.setSize(w, h, true);
   const aspect = w / h;
   const baseH = 18.4;
   const baseW = 19.5;
@@ -831,6 +834,14 @@ function buildPaletteUI() {
 }
 
 let sharedDecor=null, sharedTheme = null, sharedPlan = null, personalTheme = null, editor, outline;
+/* A room member broadcast a new shared layout: re-apply it live. */
+function applySharedPlan(plan, decor) {
+  if (!sharedTheme) return;
+  sharedPlan = plan ?? originalPlan(sharedTheme);
+  sharedDecor = decor ? finish(decor) : sharedDecor;
+  applyTheme(THEMES.findIndex(t => t.id === sharedTheme));
+}
+
 function applyTheme(index) {
   if (editor?.active) return;
   if (sharedTheme && THEMES[index]?.id !== sharedTheme) {
@@ -1314,7 +1325,14 @@ function updateTvScreen() {
   const pts = [];
   for (const c of corners) {
     tvCorner.copy(c).project(camera);
-    if (tvCorner.z < -1 || tvCorner.z > 1) { videoCtl.placeScreen(null, false); return; }
+    // Off-screen or wildly out-of-range corners mean the camera is at a
+    // pathological angle; hide the overlay rather than project a huge
+    // distorted rectangle across the room.
+    if (tvCorner.z < -1 || tvCorner.z > 1
+      || Math.abs(tvCorner.x) > 1.35 || Math.abs(tvCorner.y) > 1.35) {
+      videoCtl.placeScreen(null, false);
+      return;
+    }
     pts.push({
       x: rect.left + ((tvCorner.x + 1) / 2) * rect.width,
       y: rect.top + ((1 - tvCorner.y) / 2) * rect.height,
@@ -1803,6 +1821,9 @@ function init() {
   buildPetBar();
   setupInput();
   window.addEventListener('resize', resize);
+  // Mobile browsers fold the URL bar away without always firing window resize;
+  // the visual viewport always notices, keeping canvas and overlay in lockstep.
+  window.visualViewport?.addEventListener('resize', resize);
 
   const wanted = new URLSearchParams(window.location.search).get('theme');
   const idx = THEMES.findIndex((t) => t.id === wanted);
@@ -1831,6 +1852,8 @@ function init() {
     getTheme:()=>activeTheme, hint:showHint, mark,
     owner:id=>furniture.getItem(id)?.userData.owner||id,
     decorate:applyDecor,
+    // Inside a room the host pushes the layout to everyone; solo just stores it.
+    saveShared: (plan, decor) => roomState ? studyApi.actPlan(plan, decor) : Promise.resolve(),
     ghost:{
       show(entries,bad){ghost?.show(entries,bad);dirty=true;},
       clear(){ghost?.clear();dirty=true;},
@@ -1918,6 +1941,7 @@ function init() {
     },
     onMusic(music) { syncRoomMusic(music); },
     onVideo(video) { syncRoomVideo(video); },
+    onPlan(plan, decor) { applySharedPlan(plan, decor); },
     onFirework(data) { fireworks?.launchRemote(data); },
     onChat(m) { peers?.showBubble(m.pid, m.text, m.pid === selfId); },
     onPresence(pid, presence) { if (peers?.updatePresence(pid, presence)) dirty = true; },
@@ -1928,7 +1952,10 @@ function init() {
       if (!id && !sharedTheme) return;
       sharedTheme = id;
       sharedPlan = id ? (plan ?? originalPlan(id)) : null;
-      palettesEl.hidden = document.getElementById('decorate').hidden = !!id;
+      // Decorating stays available inside a room: the host can rearrange
+      // (including the wall TV) and everyone gets the new layout live.
+      palettesEl.hidden = !!id;
+      document.getElementById('decorate').hidden = false;
       applyTheme(THEMES.findIndex(t => t.id === (id || personalTheme)));
     },
   });

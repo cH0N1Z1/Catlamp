@@ -1,8 +1,9 @@
-import {originalPlan,catalog,expandPlan,validatePlan,baseId,snapped} from './room-plan.mjs';
+import {originalPlan,catalog,expandPlan,validatePlan,baseId,snapped,tvWall} from './room-plan.mjs';
 import {walls,floors,finish} from './finishes.mjs';
 
 const el=id=>document.getElementById(id);
 const key=theme=>'lamp.plan.v1.'+theme;
+const isTv=id=>baseId(id)==='tv';
 const files=[];
 export async function loadModels() {
   try {
@@ -29,7 +30,7 @@ export function layout(theme,plan) {
   catch {return expandPlan(theme,originalPlan(theme),files);}
 }
 
-export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate,grid,owner,ghost}) {
+export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate,grid,owner,ghost,saveShared}) {
   let theme,draft,selected,history,items,pending,drag,cursor;
   const picker=el('pieces');
   const note=text=>{el('edit-note').textContent=text;};
@@ -49,7 +50,11 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     const piece=current();
     mark(piece?.id);
     el('undo').disabled=!history.length;
-    el('turn').disabled=el('store').disabled=el('copy').disabled=!piece;
+    // The TV is a permanent fixture: it can be moved but not rotated,
+    // duplicated or removed.
+    const fixed=isTv(piece?.id);
+    el('turn').disabled=!piece || fixed;
+    el('store').disabled=el('copy').disabled=!piece || fixed;
     note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具，或选家具后点地面');
   }
   function render() {
@@ -96,7 +101,7 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
   }
   function rotate(step) {
     const p=drag?.piece || pending || current();
-    if(!p) return;
+    if(!p || isTv(p.id)) return;
     const ry=(p.ry+step*Math.PI/2)%(2*Math.PI);
     if(drag) {drag.piece.ry=ry;moveDrag(drag.last);}
     else if(pending) {pending.ry=ry;if(cursor)hover(cursor);else note('朝向已调整，点地面放置');}
@@ -106,8 +111,27 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     if(!drag || !floor) return;
     drag.last={x:floor.x,z:floor.z};
     const p=drag.piece;
-    p.x=snapped(floor.x+drag.dx);
-    p.z=snapped(floor.z+drag.dz);
+    if(isTv(p.id)) {
+      // Slide along the nearest wall; the screen always faces the room.
+      const fx=floor.x+drag.dx, fz=floor.z+drag.dz;
+      const walls=[
+        {...tvWall(0), ry:0}, {...tvWall(Math.PI), ry:Math.PI},
+        {...tvWall(Math.PI/2), ry:Math.PI/2}, {...tvWall(-Math.PI/2), ry:-Math.PI/2},
+      ];
+      let best=null, bd=Infinity;
+      for(const w of walls) {
+        const d=Math.abs((w.axis==='z'?fz:fx)-w.v);
+        if(d<bd){bd=d;best=w;}
+      }
+      const raw=best.axis==='z'?fx:fz;
+      // snapped() can round past the wall end, so clamp again after snapping.
+      const along=Math.max(-best.max,Math.min(best.max,snapped(Math.max(-best.max,Math.min(best.max,raw)))));
+      if(best.axis==='z'){p.x=along;p.z=best.v;}else{p.x=best.v;p.z=along;}
+      p.ry=best.ry;
+    } else {
+      p.x=snapped(floor.x+drag.dx);
+      p.z=snapped(floor.z+drag.dz);
+    }
     const pieces=replacePiece(p);
     drag.error='';
     try {validatePlan(theme,pieces,files);}
@@ -126,13 +150,18 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
       if(error)note(error+'，已放回原位');
     } else place(piece);
   }
-  function close(save) {
+  async function close(save) {
     endDrag(true);
     if(save){
       const problem=validPaths();
       if(problem)return note(problem);
       try {localStorage.setItem(key(theme),JSON.stringify(draft));}
       catch {return note('保存失败，请检查存储权限');}
+      // Inside a room the layout is shared: push it to everyone (host only).
+      if (saveShared) {
+        try { await saveShared(draft.pieces, draft.decor); }
+        catch (e) { return note((e && e.message) || '布置同步失败，本地已保存'); }
+      }
     }
     ghost.clear();
     draft=pending=cursor=null;
