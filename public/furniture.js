@@ -427,42 +427,26 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     },
 
     tv(g) {
-      // Retro pixel TV on a low wooden cabinet, facing the room (+z).
-      // Cabinet
-      box(g, 1.52, 0.56, 0.58, mats.wood, 0, 0.34, 0);
-      box(g, 1.62, 0.08, 0.66, mats.woodDark, 0, 0.65, 0);
-      [[-0.66, -0.2], [0.66, -0.2], [-0.66, 0.2], [0.66, 0.2]].forEach(([x, z]) => {
-        box(g, 0.1, 0.08, 0.1, mats.dark, x, 0.04, z);
-      });
-      box(g, 0.64, 0.4, 0.04, mats.woodDark, -0.4, 0.36, 0.29);
-      box(g, 0.64, 0.4, 0.04, mats.woodDark, 0.4, 0.36, 0.29);
-      ball(g, 0.038, 6, 5, mats.brass, -0.16, 0.4, 0.32);
-      ball(g, 0.038, 6, 5, mats.brass, 0.16, 0.4, 0.32);
-      // Slim soundbar / set-top box on the cabinet lip
-      box(g, 0.9, 0.07, 0.16, mats.dark, 0, 0.725, 0.3);
-      box(g, 0.1, 0.025, 0.02, mats.accent, 0.3, 0.73, 0.385);
-
-      // TV body
-      const bodyY = 1.13;
-      box(g, 1.36, 0.86, 0.36, mats.woodDark, 0, bodyY, 0.04);
-      box(g, 1.42, 0.07, 0.4, mats.wood, 0, bodyY + 0.42, 0.04);
-      // Bezel + screen glass
-      box(g, 1.2, 0.72, 0.04, mats.dark, 0, bodyY + 0.03, 0.225);
-      const screenMat = new THREE.MeshBasicMaterial({ color: '#17262f', toneMapped: false });
-      const screen = plane(g, 1.12, 0.63, screenMat, 0, bodyY + 0.03, 0.249, { cast: false });
-      // Control strip: knobs + power LED
-      ball(g, 0.045, 6, 5, mats.brass, 0.42, 0.765, 0.23);
-      ball(g, 0.045, 6, 5, mats.brass, 0.26, 0.765, 0.23);
-      box(g, 0.07, 0.035, 0.02, mats.accent, -0.42, 0.765, 0.23);
-      // Rabbit-ear antenna
-      cyl(g, 0.018, 0.018, 0.64, 5, mats.brass, -0.26, bodyY + 0.74, 0.02, { rz: 0.52 });
-      cyl(g, 0.018, 0.018, 0.64, 5, mats.brass, 0.26, bodyY + 0.74, 0.02, { rz: -0.52 });
-      ball(g, 0.05, 6, 4, mats.brass, -0.48, bodyY + 1.0, 0.02);
-      ball(g, 0.05, 6, 4, mats.brass, 0.48, bodyY + 1.0, 0.02);
+      // Wall-mounted bezel-less cinema screen (16:9), hung on the room wall and
+      // facing +z. The video overlay maps onto this glass plane, so when a video
+      // plays the blank wall area itself becomes the picture.
+      const W = 4.6, H = 2.5875, CY = 4.1;
+      // ultra-slim frame edge
+      box(g, W + 0.05, H + 0.05, 0.045, mats.dark, 0, CY, 0);
+      // hidden wall bracket
+      box(g, 1.5, 0.6, 0.05, mats.dark, 0, CY, -0.045);
+      // dark glass panel (standby look; the DOM overlay sits exactly here)
+      const screenMat = new THREE.MeshBasicMaterial({ color: '#101b22', toneMapped: false });
+      const screen = plane(g, W, H, screenMat, 0, CY, 0.025, { cast: false });
+      // low-profile soundbar tucked under the screen
+      box(g, 1.9, 0.1, 0.11, mats.dark, 0, CY - H / 2 - 0.13, 0.01);
+      box(g, 1.7, 0.02, 0.02, mats.trim, 0, CY - H / 2 - 0.13, 0.07);
+      // tiny standby LED
+      box(g, 0.06, 0.02, 0.02, mats.accent, 0, CY - H / 2 - 0.03, 0.02);
 
       screenRigs.push({
-        id: g.userData.id, width: 1.12, height: 0.63,
-        cx: 0, cy: bodyY + 0.03, z: 0.256, mesh: screen,
+        id: g.userData.id, width: W, height: H,
+        cx: 0, cy: CY, z: 0.032, mesh: screen,
       });
     },
   };

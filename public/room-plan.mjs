@@ -79,7 +79,7 @@ export function expandPlan(theme, plan, files) {
 const fit = {
   bed:[1.58,1.94], desk:[1.8,0.78], stool:[0.56,0.56], bookshelf:[1.43,0.31],
   table:[0.82,0.82], plant:[0.46,0.46], armchair:[1.03,0.96], cushion:[0.58,0.58],
-  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.34,0.34], tv:[0.81,0.33],
+  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.34,0.34], tv:[2.3,0.06],
 };
 function bounds(item) {
   const [w,h] = fit[item.type] || [item.size/2,item.size/2];
@@ -94,7 +94,10 @@ export function validatePlan(theme, plan, files) {
     if (Math.abs(a.x)+a.w > 6.001 || Math.abs(a.z)+a.h > 5.001) throw Error(a.label+'超出地板了');
 
     for (const b of items) {
+      // Rugs lie under furniture and the wall-mounted TV hangs above it, so
+      // neither takes part in floor collision checks.
       if (b===a || (b.type==='rug') !== (a.type==='rug')) continue;
+      if (a.type==='tv' || b.type==='tv') continue;
       if (Math.abs(a.x-b.x)<a.w+b.w-0.01 && Math.abs(a.z-b.z)<a.h+b.h-0.01)
         throw Error(a.label+'和'+b.label+'挤在一起了');
     }

@@ -435,8 +435,8 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 #tv-screen {
   position: fixed; left: 0; top: 0; width: 960px; height: 540px;
   transform-origin: 0 0; z-index: 4; overflow: hidden;
-  background: #101c24; border-radius: 4px;
-  box-shadow: 0 0 0 2px #2a201b;
+  background: #0d161d; border-radius: 2px;
+  box-shadow: 0 6px 22px rgba(18, 24, 30, .22);
   pointer-events: none; user-select: none;
 }
 #tv-screen[hidden] { display: none; }
@@ -453,9 +453,9 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
     radial-gradient(circle at 50% 45%, #243c49, #101c24 74%);
 }
 .tv-state[hidden] { display: none; }
-.tv-state svg { width: 24%; height: auto; shape-rendering: crispEdges; opacity: .92; }
+.tv-state svg { width: 12%; height: auto; shape-rendering: crispEdges; opacity: .78; }
 .tv-dots { display: flex; gap: 14px; }
-.tv-dots i { width: 18px; height: 18px; background: #f3dca6; opacity: .35; animation: tv-dot 1s steps(2) infinite; }
+.tv-dots i { width: 14px; height: 14px; background: #f3dca6; opacity: .35; animation: tv-dot 1s steps(2) infinite; }
 .tv-dots i:nth-child(2) { animation-delay: .2s; }
 .tv-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes tv-dot { 50% { opacity: 1; } }
@@ -463,8 +463,8 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
   left: 50% !important; top: 50% !important;
   width: min(88vw, 1040px) !important; height: auto !important; aspect-ratio: 16 / 9;
   transform: translate(-50%, -50%) !important; z-index: 40; pointer-events: auto;
-  border-radius: 10px;
-  box-shadow: 0 0 0 3px #2a201b, 0 30px 90px rgba(0, 0, 0, .6), 0 0 0 100vmax rgba(20, 16, 14, .55);
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px #1b242b, 0 30px 90px rgba(0, 0, 0, .6), 0 0 0 100vmax rgba(20, 16, 14, .55);
 }
 #tv-screen.expanded iframe { pointer-events: auto; }
 #tv-exit {

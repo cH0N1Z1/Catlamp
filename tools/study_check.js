@@ -198,10 +198,11 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     } finally { try { fs.unlinkSync(toneFile); } catch (_) { /* already gone */ } }
     // Room TV: a Bilibili video player on the TV furniture. Single click opens
     // its panel, double click plays / pauses; the screening list is shared.
-    const tvPoint = await run("return __scene.furnitureScreenPoint('tv', [0, 1.16, 0.256])");
+    const tvPoint = await run("return __scene.furnitureScreenPoint('tv', [0.9, 3.2, 0.03])");
     await clickAt(tvPoint.x, tvPoint.y);
     await waitUntil("!document.getElementById('video').hidden", "单击电视机打开面板");
     check("单击电视机打开电视面板", await run("return !$('video').hidden && $('music').hidden"));
+    check("电视机是挂壁大屏（宽 4.6、高 2.59）", await run("const b = __scene.getVisualBounds().tv; return Math.max(b.hx, b.hz) >= 2.28 && b.yMax >= 5.35 && b.yMin >= 2.2"));
     await run("$('video-url').value = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'; $('video-name').value = '测试视频'; $('video-form').requestSubmit()");
     await waitUntil("__scene.getVideo().listLength === 1 && __scene.getVideo().title === ''", "加入放映单但不自动播放");
     check("B 站链接解析并进入放映单", await run("const v = __scene.getVideo(); return v.list[0].bvid === 'BV1xx411c7mD' && v.title === ''"));

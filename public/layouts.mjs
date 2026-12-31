@@ -14,7 +14,7 @@ export const FURNITURE_LAYOUT = [
   { id: 'cushion', type: 'cushion', x: 0.9, z: -0.42, ry: 0, approach: [-1.48, 0.27] },
   { id: 'plant', type: 'plant', x: 4.85, z: 2.62, ry: 0, approach: [-1.3, 0.38] },
   { id: 'recordPlayer', type: 'recordPlayer', x: 4.55, z: 0.55, ry: 0, approach: null },
-  { id: 'tv', type: 'tv', x: -0.55, z: -4.55, ry: 0, approach: [0, 1.25] },
+  { id: 'tv', type: 'tv', x: -3.0, z: -4.93, ry: 0, approach: null },
   { id: 'box', type: 'box', x: -2.5, z: 3.35, ry: 0, approach: [1.84, 0] },
 ];
 
@@ -36,7 +36,7 @@ export const FURNITURE_LAYOUTS = {
     { id: 'cushion', type: 'cushion', x: 0.85, z: 2.6, ry: 0, approach: null },
     { id: 'plant', type: 'plant', x: 4.9, z: 2.8, ry: 0, approach: [-1.2, 0.1] },
     { id: 'recordPlayer', type: 'recordPlayer', x: 4.5, z: 1.15, ry: 0, approach: null },
-    { id: 'tv', type: 'tv', x: 0.05, z: -4.52, ry: 0, approach: [0, 1.25] },
+    { id: 'tv', type: 'tv', x: -5.93, z: -2.48, ry: Math.PI / 2, approach: null },
     { id: 'box', type: 'box', x: -2.6, z: 3.3, ry: 0, approach: [1.84, 0] },
   ],
 
@@ -51,7 +51,7 @@ export const FURNITURE_LAYOUTS = {
     { id: 'cushion2', type: 'cushion', x: 0.85, z: 1.98, ry: 0, approach: null },
     { id: 'plant', type: 'plant', x: -5.0, z: 2.6, ry: 0, approach: [1.2, 0.1] },
     { id: 'recordPlayer', type: 'recordPlayer', x: 4.5, z: 0.9, ry: 0, approach: null },
-    { id: 'tv', type: 'tv', x: -2.15, z: -4.5, ry: 0, approach: [0, 1.25] },
+    { id: 'tv', type: 'tv', x: -5.93, z: 2.45, ry: Math.PI / 2, approach: null },
     { id: 'box', type: 'box', x: 4.15, z: 3.35, ry: 0, approach: [-1.84, 0] },
   ],
 
@@ -66,7 +66,7 @@ export const FURNITURE_LAYOUTS = {
     { id: 'cushion', type: 'cushion', x: 2.05, z: 2.48, ry: 0, approach: null },
     { id: 'plant', type: 'plant', x: 5.05, z: 2.8, ry: 0, approach: [-1.2, 0.1] },
     { id: 'recordPlayer', type: 'recordPlayer', x: 4.55, z: 1.1, ry: 0, approach: null },
-    { id: 'tv', type: 'tv', x: -1.45, z: -4.52, ry: 0, approach: [0, 1.25] },
+    { id: 'tv', type: 'tv', x: -0.8, z: -4.93, ry: 0, approach: null },
     { id: 'box', type: 'box', x: -2.55, z: 3.45, ry: 0, approach: [1.84, 0] },
   ],
 
@@ -80,7 +80,7 @@ export const FURNITURE_LAYOUTS = {
     { id: 'cushion', type: 'cushion', x: 0.7, z: 2.0, ry: 0, approach: null },
     { id: 'plant', type: 'plant', x: -4.9, z: 3.4, ry: 0, approach: [1.2, 0.1] },
     { id: 'recordPlayer', type: 'recordPlayer', x: 4.55, z: 1.1, ry: 0, approach: null },
-    { id: 'tv', type: 'tv', x: 2.45, z: -4.52, ry: 0, approach: [0, 1.25] },
+    { id: 'tv', type: 'tv', x: -5.93, z: 2.6, ry: Math.PI / 2, approach: null },
     { id: 'box', type: 'box', x: 3.7, z: 3.35, ry: 0, approach: [-1.84, 0] },
   ],
 };
@@ -108,7 +108,6 @@ export const FURNITURE_FOOTPRINTS = {
   telescope: { shape: 'box', hx: 0.32, hz: 1.10, cz: -0.39 },
   floorLamp: { shape: 'circle', r: 0.40 },
   recordPlayer: { shape: 'box', hx: 0.77, hz: 0.67, cz: 0.01 },
-  tv: { shape: 'box', hx: 0.82, hz: 0.34 },
 };
 
 /* Where a paper pet can sit/perch on a piece of furniture.
