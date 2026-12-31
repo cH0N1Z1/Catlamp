@@ -472,6 +472,18 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 .tv-dots i:nth-child(2) { animation-delay: .2s; }
 .tv-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes tv-dot { 50% { opacity: 1; } }
+/* Mobile browsers block autoplay without a user gesture: a tap anywhere
+   restarts playback, so show a translucent hint until the first tap. */
+#tv-tap {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  border: 0; padding: 0; cursor: pointer; z-index: 1;
+  color: #f3dca6;
+  background: radial-gradient(circle at 50% 45%, rgba(36, 60, 73, .55), rgba(16, 28, 36, .62) 74%);
+  -webkit-tap-highlight-color: transparent;
+}
+#tv-tap[hidden] { display: none; }
+#tv-tap svg { width: 13%; height: auto; shape-rendering: crispEdges; opacity: .85; animation: tv-tap-pulse 1.2s steps(2) infinite; }
+@keyframes tv-tap-pulse { 50% { opacity: .45; } }
 #tv-screen.expanded {
   left: 50% !important; top: 50% !important;
   width: min(88vw, 1040px) !important; height: auto !important; aspect-ratio: 16 / 9;

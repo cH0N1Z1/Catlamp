@@ -65,11 +65,20 @@ export function setupVideo({ act, onExpand }) {
   let expanded = false;
   let lastTransform = '';
 
+  /* Mobile browsers refuse to autoplay cross-origin video with sound until
+     the page has had a real user gesture. Room broadcasts start playback
+     without one, so on touch devices we show a translucent "tap" hint and
+     restart the frame on the first tap anywhere on the page. After that the
+     browser's sticky activation lets every later video autoplay normally. */
+  const coarse = matchMedia('(pointer: coarse) and (hover: none)').matches;
+  let unlocked = !coarse;
+
   const frame = el('tv-frame');
   const screenEl = el('tv-screen');
   const idleEl = el('tv-idle');
   const pausedEl = el('tv-paused');
   const loadingEl = el('tv-loading');
+  const tapEl = el('tv-tap');
   const exitBtn = el('tv-exit');
   const titleEl = el('video-now-title');
   const byEl = el('video-now-by');
@@ -109,11 +118,13 @@ export function setupVideo({ act, onExpand }) {
     exitBtn.hidden = !expanded;
     document.body.classList.toggle('tv-expanded', expanded);
     onExpand?.(expanded);
+    paintScreen();
   }
 
   function paintScreen() {
     const cur = track();
     const playing = !!(cur && current.playing);
+    tapEl.hidden = !(coarse && !unlocked && playing && !expanded);
     if (!cur) {
       idleEl.hidden = false;
       pausedEl.hidden = true;
@@ -148,7 +159,12 @@ export function setupVideo({ act, onExpand }) {
     loadedTrackId = cur.id;
     frameStart = at;
     loading = true;
-    frame.src = embedUrl(cur, at);
+    const url = embedUrl(cur, at);
+    if (frame.getAttribute('src') === url) {
+      // Same URL would not reload the iframe: nudge it so the player restarts.
+      frame.src = 'about:blank';
+    }
+    frame.src = url;
     frame.hidden = false;
     loadingEl.hidden = false;
     pausedEl.hidden = true;
@@ -290,6 +306,18 @@ export function setupVideo({ act, onExpand }) {
     paintScreen();
     render();
   });
+
+  /* First user gesture anywhere unlocks autoplay: restart the current video
+     inside the gesture so the browser allows sound. The hint overlay then
+     goes away for the rest of the session. */
+  document.addEventListener('pointerdown', () => {
+    if (unlocked) return;
+    unlocked = true;
+    const cur = track();
+    if (cur && current?.playing) loadFrame(cur, position());
+    paintScreen();
+    render();
+  }, true);
 
   toggleBtn.onclick = toggle;
   prevBtn.onclick = () => run(() => act('prev', {}));
