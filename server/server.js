@@ -53,6 +53,11 @@ const MAX_MUSIC_URL = 500;
 const DATA_DIR = process.env.CATLAMP_DATA || path.join(ROOT, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
+const STATE_FILE = path.join(DATA_DIR, "live-state.json");
+const STATE_FRESH_MS = 2 * 60 * 1000;
+const RESTORE_GRACE_MS = 20000;
+const ADMIN_TOKEN = process.env.CATLAMP_ADMIN_TOKEN || "";
+let gracefulShutdown = null;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_MAX_ATTEMPTS = 20;
@@ -621,6 +626,15 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && pathname === "/api/me") {
     return handleMe(req, res, url);
   }
+  if (req.method === "POST" && pathname === "/api/admin/shutdown") {
+    // Graceful stop for deploys/tests: only enabled when an admin token is configured.
+    if (!ADMIN_TOKEN || String(req.headers["x-admin-token"] || "") !== ADMIN_TOKEN) {
+      return fail(res, 404, "NOT_FOUND", "没有这个接口");
+    }
+    sendJson(res, 200, { ok: true, shuttingDown: true });
+    if (typeof gracefulShutdown === "function") setTimeout(gracefulShutdown, 30);
+    return;
+  }
   return fail(res, 404, "NOT_FOUND", "没有这个接口");
 }
 
@@ -652,6 +666,7 @@ function openStream(req, res, params) {
   }
   player.res = res;
   player.connected = true;
+  player.graceMs = 0;
   if (player.pendingTimer) { clearTimeout(player.pendingTimer); player.pendingTimer = null; }
   if (player.disconnectTimer) { clearTimeout(player.disconnectTimer); player.disconnectTimer = null; }
   sseWrite(res, "state", {
@@ -801,8 +816,8 @@ async function handleEnter(req, res) {
     username: account ? account.username : null,
     userId: account ? account.id : null,
     covered: !!(spot && spot.kind === "box"),
-    focusing: false, focusSince: 0, joinedAt: now,
-    lastSeenAt: now,
+    focusing: false, focusSince: 0, focusUntil: 0, joinedAt: now,
+    lastSeenAt: now, graceMs: 0,
     lastChatAt: 0, connected: false, res: null,
     presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
     pendingTimer: null, disconnectTimer: null,
@@ -877,10 +892,15 @@ async function handleAction(req, res) {
     const until = Number.isFinite(body.until) ? Math.min(body.until, now + 180 * 60000) : null;
     const on = !!body.on && (until === null || until > now);
     clearTimeout(player.focusTimer);
+    player.focusTimer = null;
+    player.focusUntil = 0;
     if (on && until !== null) {
+      player.focusUntil = until;
       player.focusTimer = setTimeout(() => {
         player.focusing = false;
         player.focusSince = 0;
+        player.focusUntil = 0;
+        player.focusTimer = null;
         broadcastRoom(room);
       }, until - now);
     }
@@ -1077,13 +1097,120 @@ const sweeper = setInterval(() => {
   const now = Date.now();
   for (const room of [...rooms.values()]) {
     for (const p of [...room.players.values()]) {
-      if (!p.connected && !p.pendingTimer && now - p.lastSeenAt > DISCONNECT_GRACE_MS) {
+      if (!p.connected && !p.pendingTimer && now - p.lastSeenAt > (p.graceMs || DISCONNECT_GRACE_MS)) {
         removePlayer(room, p.id);
       }
     }
   }
 }, 5000);
 sweeper.unref();
+
+/* ------------------------------------------------------------------ */
+/*  live state snapshot: a quick restart keeps everyone in the room    */
+/*  The old process writes rooms/players/chat/music to disk on SIGTERM, */
+/*  the new process restores them and gives reconnecting tabs a grace.  */
+/* ------------------------------------------------------------------ */
+
+function saveLiveState() {
+  const snapshot = {
+    savedAt: Date.now(),
+    nextMessageId,
+    nextTrackId,
+    rooms: [...rooms.values()].map((room) => ({
+      id: room.id, name: room.name, theme: room.theme, tags: room.tags,
+      plan: room.plan || null, decor: room.decor || null,
+      custom: !!room.custom, createdBy: room.createdBy || null,
+      createdAt: room.createdAt, capacity: room.capacity,
+      messages: room.messages,
+      interactions: room.interactions || {},
+      music: room.music || null,
+      players: [...room.players.values()].map((p) => ({
+        id: p.id, cid: p.cid || "", token: p.token, name: p.name, avatar: p.avatar,
+        spot: p.spot, username: p.username || null, userId: p.userId || null,
+        covered: !!p.covered, focusing: !!p.focusing, focusSince: p.focusSince || 0,
+        focusUntil: p.focusUntil || 0, joinedAt: p.joinedAt, presence: p.presence || null,
+      })),
+    })),
+  };
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${STATE_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(snapshot));
+  fs.renameSync(tmp, STATE_FILE);
+}
+
+function restoreLiveState() {
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+  } catch (_) {
+    return false;
+  }
+  try { fs.unlinkSync(STATE_FILE); } catch (_) { /* noop */ }
+  if (!raw || !Array.isArray(raw.rooms)) return false;
+  if (!Number.isFinite(raw.savedAt) || Date.now() - raw.savedAt > STATE_FRESH_MS) return false;
+  const now = Date.now();
+  for (const item of raw.rooms) {
+    if (!item || !item.id || !THEME_IDS.includes(item.theme) || rooms.has(item.id)) continue;
+    const room = {
+      id: String(item.id),
+      name: cleanText(item.name, MAX_ROOM_NAME_LEN) || randomName(THEMES[item.theme].label),
+      theme: item.theme,
+      tags: Array.isArray(item.tags) ? item.tags : [],
+      plan: item.plan || null,
+      decor: item.decor || null,
+      spots: spotsForTheme(item.theme),
+      capacity: Number.isFinite(item.capacity) ? item.capacity : CAPACITY,
+      custom: !!item.custom,
+      createdBy: item.createdBy || null,
+      createdAt: item.createdAt || now,
+      players: new Map(),
+      messages: Array.isArray(item.messages) ? item.messages : [],
+      interactions: item.interactions && typeof item.interactions === "object" ? item.interactions : {},
+      music: item.music && Array.isArray(item.music.list) ? item.music : null,
+    };
+    for (const saved of Array.isArray(item.players) ? item.players : []) {
+      if (!saved || !saved.id || !saved.token || !saved.name) continue;
+      const player = {
+        id: String(saved.id), cid: String(saved.cid || ""), token: String(saved.token),
+        name: String(saved.name),
+        avatar: Object.prototype.hasOwnProperty.call(AVATARS, saved.avatar) ? saved.avatar : "cat",
+        spot: room.spots.some((s) => s.id === saved.spot) ? saved.spot : (room.spots[0] ? room.spots[0].id : "floor_left"),
+        username: saved.username || null, userId: saved.userId || null,
+        covered: !!saved.covered, focusing: !!saved.focusing,
+        focusSince: saved.focusSince || 0, focusUntil: 0,
+        joinedAt: saved.joinedAt || now, lastSeenAt: now, graceMs: RESTORE_GRACE_MS,
+        lastChatAt: 0, connected: false, res: null,
+        presence: saved.presence || null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
+        pendingTimer: null, disconnectTimer: null, focusTimer: null,
+      };
+      if (player.focusing) {
+        const until = Number(saved.focusUntil) || 0;
+        if (until > now) {
+          player.focusUntil = until;
+          player.focusTimer = setTimeout(() => {
+            player.focusing = false;
+            player.focusSince = 0;
+            player.focusUntil = 0;
+            player.focusTimer = null;
+            broadcastRoom(room);
+          }, until - now);
+        } else {
+          player.focusing = false;
+          player.focusSince = 0;
+        }
+      }
+      room.players.set(player.id, player);
+    }
+    if (room.players.size) rooms.set(room.id, room);
+  }
+  if (Number.isFinite(raw.nextMessageId)) nextMessageId = Math.max(nextMessageId, raw.nextMessageId);
+  if (Number.isFinite(raw.nextTrackId)) nextTrackId = Math.max(nextTrackId, raw.nextTrackId);
+  for (const room of rooms.values()) {
+    for (const m of room.messages) if (m && Number.isFinite(m.id)) nextMessageId = Math.max(nextMessageId, m.id + 1);
+    if (room.music) for (const t of room.music.list) if (t && Number.isFinite(t.id)) nextTrackId = Math.max(nextTrackId, t.id + 1);
+  }
+  return rooms.size > 0;
+}
 
 function start() {
   server.listen(PORT, HOST, () => {
@@ -1094,15 +1221,26 @@ function start() {
 loadAuthData();
 
 if (require.main === module) {
-  process.on("SIGINT", () => {
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    try { saveLiveState(); } catch (err) { console.error("save live state failed:", err.message); }
     for (const room of rooms.values()) {
       for (const p of room.players.values()) {
         if (p.res) { try { p.res.end(); } catch (_) { /* noop */ } }
       }
     }
     server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 500).unref();
-  });
+    if (typeof server.closeAllConnections === "function") {
+      setTimeout(() => { try { server.closeAllConnections(); } catch (_) { /* noop */ } }, 120).unref();
+    }
+    setTimeout(() => process.exit(0), 600).unref();
+  };
+  gracefulShutdown = shutdown;
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  restoreLiveState();
   start();
 }
 

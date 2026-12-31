@@ -399,17 +399,75 @@ async function run() {
   await sleep(100);
 }
 
+async function hotRestart(dataDir) {
+  /* hot restart: SIGTERM snapshots live state, the next process restores it so
+     reconnecting tabs stay in the same room (chat, music, seats, custom rooms). */
+  for (const s of openStreams.splice(0)) s.abort();
+  await sleep(120);
+  const a = await enter("create", { name: "热更新甲", theme: "rain", roomName: "热更小屋", tags: ["热更新"] });
+  const b = await enter("room", { name: "热更新乙", roomId: a.roomId });
+  const sA = await connect(a, "hot-A");
+  const sB = await connect(b, "hot-B");
+  await act(a, "chat", { text: "重启前说的悄悄话" });
+  await sB.waitFor((e) => e.event === "chat" && e.data.text === "重启前说的悄悄话", "chat before restart");
+  const added = await act(a, "music", { action: "add", url: "https://example.com/hot.mp3", title: "热更新之歌" });
+  must(added.status === 200 && added.data.id, "hot: add track");
+  await act(a, "music", { action: "play", id: added.data.id });
+  await sB.waitFor((e) => e.event === "music" && e.data.music?.playing === true, "music before restart");
+  await sleep(250);
+
+  sA.abort(); sB.abort();
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const stop = await fetch(BASE + "/api/admin/shutdown", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-admin-token": "hot-test-token" },
+    body: "{}",
+  });
+  must(stop.status === 200, "graceful shutdown endpoint accepted");
+  await exited;
+  const stateFile = path.join(dataDir, "live-state.json");
+  must(fs.existsSync(stateFile), "live state snapshot written on graceful stop");
+
+  spawnServer(dataDir);
+  await waitServer();
+  must(!fs.existsSync(stateFile), "snapshot consumed on boot");
+
+  const sA2 = await connect(a, "hot-A2");
+  const restored = sA2.state;
+  must(restored.room.players.length === 2, `restored room has both players, got ${restored.room.players.length}`);
+  must(restored.room.players.some((p) => p.id === a.pid && p.name === "热更新甲"), "player identity kept");
+  must(restored.room.players.some((p) => p.id === b.pid && p.spot === b.spot), "second player & seat kept");
+  must(restored.messages.some((m) => m.text === "重启前说的悄悄话"), "chat history restored");
+  must(restored.room.tags.includes("热更新") && restored.room.name === "热更小屋", "custom room info restored");
+  must(restored.room.music && restored.room.music.current?.title === "热更新之歌" && restored.room.music.playing === true, "music queue and playing state restored");
+  must(restored.room.music.position >= 0.2, "music position keeps counting across restart");
+  must(restored.room.music.list.length === 1, "music list restored");
+
+  const sB2 = await connect(b, "hot-B2");
+  must(sB2.state.room.players.length === 2, "B reconnects into restored room");
+  const afterChat = await act(b, "chat", { text: "重启后我还在" });
+  must(afterChat.status === 200, "player can act after restart");
+  await sA2.waitFor((e) => e.event === "chat" && e.data.text === "重启后我还在", "A sees chat after restart");
+  sA2.abort(); sB2.abort();
+  console.log("PASS hot restart keeps room, players, chat and music");
+}
+
+function spawnServer(dataDir) {
+  child = spawn(process.execPath, [path.join(__dirname, "server.js")], {
+    env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", CATLAMP_DATA: dataDir, CATLAMP_ADMIN_TOKEN: "hot-test-token" },
+    // inherit works under the sandbox where piped stdio can be refused with EPERM
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+}
+
 (async () => {
   let failed = false;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "catlamp-test-"));
   try {
-    child = spawn(process.execPath, [path.join(__dirname, "server.js")], {
-      env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", CATLAMP_DATA: dataDir },
-      // inherit works under the sandbox where piped stdio can be refused with EPERM
-      stdio: ["ignore", "inherit", "inherit"],
-    });
+    spawnServer(dataDir);
     await waitServer();
     await run();
+    await hotRestart(dataDir);
     console.log("ALL PASS");
   } catch (err) {
     failed = true;
