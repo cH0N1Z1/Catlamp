@@ -3,6 +3,8 @@
 
 const { spawn } = require("node:child_process");
 const path = require("node:path");
+const fs = require("node:fs");
+const os = require("node:os");
 
 const PORT = 5199;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -155,6 +157,33 @@ async function run() {
   must(lobby0.status === 200 && lobby0.data.online === 0, "initial lobby empty");
   must(Array.isArray(lobby0.data.rooms) && lobby0.data.rooms.length === 0, "initial rooms empty");
   console.log("PASS initial lobby empty");
+
+  /* accounts: register / duplicate / login / me / token identity / logout */
+  const badUser = await post("/api/register", { username: "a", password: "secret123" });
+  must(badUser.status === 400 && badUser.data.error === "BAD_USERNAME", "short username rejected");
+  const shortPw = await post("/api/register", { username: "catlamp_u1", password: "123" });
+  must(shortPw.status === 400 && shortPw.data.error === "BAD_PASSWORD", "short password rejected");
+  const reg = await post("/api/register", { username: "catlamp_u1", password: "secret123", nickname: "账号小猫" });
+  must(reg.status === 200 && reg.data.ok && reg.data.token && reg.data.user.nickname === "账号小猫", "register ok");
+  const regDup = await post("/api/register", { username: "CatLamp_U1", password: "secret123" });
+  must(regDup.status === 409 && regDup.data.error === "USER_TAKEN", "duplicate username rejected");
+  const badLogin = await post("/api/login", { username: "catlamp_u1", password: "wrong-pass" });
+  must(badLogin.status === 401 && badLogin.data.error === "BAD_LOGIN", "wrong password rejected");
+  const login = await post("/api/login", { username: "catlamp_u1", password: "secret123" });
+  must(login.status === 200 && login.data.token, "login ok");
+  const me = await getJson("/api/me?token=" + login.data.token);
+  must(me.status === 200 && me.data.user.username === "catlamp_u1" && me.data.user.nickname === "账号小猫", "me ok");
+  const acct = await enter("create", { name: "乱写的名字", theme: "rain", token: login.data.token, roomName: "账号小屋" });
+  const sAcct = await connect(acct, "acct");
+  const acctPlayer = sAcct.state.room.players.find((p) => p.id === acct.pid);
+  must(acctPlayer.name === "账号小猫" && acctPlayer.username === "catlamp_u1", "account nickname overrides entered name");
+  await act(acct, "leave");
+  sAcct.abort();
+  const logout = await post("/api/logout", { token: login.data.token });
+  must(logout.status === 200 && logout.data.ok, "logout ok");
+  const meAfter = await getJson("/api/me?token=" + login.data.token);
+  must(meAfter.status === 401 && meAfter.data.error === "NO_LOGIN", "token revoked after logout");
+  console.log("PASS accounts: register / duplicate / login / me / token room identity / logout");
 
   const files = await getJson('/api/models');
   must(files.data.files.includes('tea-cart.glb'), 'GLB catalog');
@@ -350,9 +379,10 @@ async function run() {
 
 (async () => {
   let failed = false;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "catlamp-test-"));
   try {
     child = spawn(process.execPath, [path.join(__dirname, "server.js")], {
-      env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1" },
+      env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", CATLAMP_DATA: dataDir },
       // inherit works under the sandbox where piped stdio can be refused with EPERM
       stdio: ["ignore", "inherit", "inherit"],
     });
@@ -366,6 +396,7 @@ async function run() {
     for (const s of openStreams) s.abort();
     await sleep(80);
     if (child && !child.killed) child.kill();
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (_) { /* temp dir */ }
     process.exit(failed ? 1 : 0);
   }
 })();

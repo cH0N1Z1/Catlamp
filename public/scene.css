@@ -358,3 +358,15 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 #music-list .music-del { padding: 2px 8px; border-radius: 8px; background: #efe9da; color: var(--muted); font-size: 14px; line-height: 1.3; }
 #music-form { margin-top: 8px; }
 #music-feedback:not(:empty) { margin-top: 8px; color: #973d2a; font-size: 13px; }
+
+/* Account area inside the social panel */
+#account { margin: 4px 0 8px; padding-bottom: 10px; border-bottom: 1px dashed #d7cbb8; }
+#account-out .tabs { margin: 2px 0 8px; }
+#account-out label { display: block; margin: 8px 0; }
+#account-in .row { gap: 8px; margin: 4px 0; }
+.account-chip { color: var(--muted); font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.account-chip b { color: var(--green); }
+#account-logout { padding: 6px 10px; border-radius: 10px; background: #efe9da; color: var(--muted); font-size: 12px; }
+#auth-feedback:not(:empty) { margin-top: 6px; font-size: 13px; color: var(--green); }
+#auth-feedback.err { color: #973d2a; }
+#nickname[readonly] { background: #f3eee0; color: var(--green); font-weight: 600; }

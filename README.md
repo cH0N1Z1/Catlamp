@@ -17,6 +17,7 @@
 - **左上角**点「开始专注」启动 25 分钟倒计时。点时间可切换 25 或 50 分钟、自定 1–180 分钟，或选择 5 分钟休息。可暂停、继续或重置。完成后手动开始下一轮。
 - **今日记录**按本地完成日期统计整轮专注，显示分钟数、轮数和完成时间。暂停时间、放弃的轮次、休息都不计入。记录留在当前浏览器的 localStorage，页面刷新从 sessionStorage 恢复倒计时，关闭标签页后不保证恢复。
 - **右上角**点「一起自习」，输入昵称，选主题建房或加入开放小屋。每屋上限 12 人（足够 8 人同时测试），共享主题、布置、成员列表、在线与专注状态、聊天。同房能看到其他人的小绿猫：移动、坐下、上床睡觉、钻纸箱、台灯与纸箱盖等互动实时同步；点别人的猫可看昵称和专注状态，聊天时消息会从发送者猫头顶冒出气泡。每个人只操控自己那一只猫。
+- **账号**：在「一起自习」面板顶部可以注册 / 登录账号（用户名 2–16 位字母数字下划线中文，密码至少 6 位，昵称可选）。登录后进入房间会用账号昵称并锁定昵称输入框，登录状态保存在当前浏览器（30 天有效），可随时退出；不登录仍可用游客昵称直接进房。账号存在服务器的 `data/users.json`（密码为 scrypt 加盐哈希），服务器重启不丢；`data/` 不纳入 git，换机器部署时记得单独备份。
 - **离房**不会中断自己的计时。短暂断线可重连，服务器保留座位约 8 秒。聊天每条最多 120 字，保留最近 100 条。空房删除，服务重启后房间和聊天清空。房间对可访问本服务的人开放。
 - **本机试用多人**打开两个独立标签页，第一个创建，第二个输入另一昵称后在列表中加入。点刷新更新列表。两个标签页独立计时，同一浏览器共享今日记录。
 
@@ -97,6 +98,7 @@ pixel-study-room/
 │  ├─ paperAnimals.js       # 纸片小动物：选择、走路、冻结、隐藏、拾取
 │  ├─ peers.js              # 同房其他成员的小绿猫：同步、插值、昵称状态卡、聊天气泡
 │  ├─ music.js              # 房间播放器：共享播放列表、点歌/切歌/删除、同步播放进度
+│  ├─ auth.js               # 账号界面：注册 / 登录 / 退出，token 存在 localStorage
 │  └─ vendor/               # three.js 本地文件（three.module.js / three.core.js / 许可证）
 ├─ server/
 │  ├─ server.js             # 零依赖 Node：静态资源 + JSON/SSE 接口
@@ -144,7 +146,7 @@ pixel-study-room/
 ## 服务端说明
 
 - 默认 `HOST=127.0.0.1`、`PORT=5181`，可用环境变量覆盖。
-- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / next / prev / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
+- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / next / prev / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
 - 服务端重启会清空房间和聊天，本机今日记录保留。以后要做在线时长、礼物、装扮、跨会话存档，再引入 SQLite。
 - 只有青柠猫的原图和行走图通过 /art/ 提供。历史素材不对外提供。
 - 目前适合本机或可信局域网使用。没有账号、跨设备记录、私密房间或房主管理功能。浏览器回归检查使用 Chromium 内核，尚未在 Safari、Firefox 和真实手机上验证。

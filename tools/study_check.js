@@ -29,7 +29,15 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     $('custom').requestSubmit();
     $('start').click();
     $('people').click();
-    $('nickname').value = '小禾';
+    $('auth-tab-register').click();
+    $('auth-username').value = 'u' + Math.random().toString(36).slice(2, 10);
+    $('auth-nickname').value = '小禾';
+    $('auth-password').value = 'secret123';
+    $('auth-form').requestSubmit();
+  `);
+  await waitUntil("document.querySelector('#account-name').textContent === '小禾' && document.getElementById('nickname').readOnly && document.getElementById('account-out').hidden", "注册并登录账号");
+  check("账号注册并绑定昵称", await run("return $('account-name').textContent === '小禾' && $('nickname').value === '小禾'"));
+  await run(`
     $('room-name').value = '晚自习';
     $('host-tab').click();
     $('theme').value = 'rain';
@@ -63,6 +71,17 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     await peer.send('Page.navigate', {url: BASE});
     await loaded;
     for (let i=0;i<50 && !await other("return !!window.__scene?.getAnimals()");i++) await sleep(100);
+    // 同一浏览器共享 localStorage：等 restore 完成，再清登录态让第二个标签页当游客「小雨」
+    await sleep(600);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await other("localStorage.removeItem('catlamp.token')");
+      const guestReady = peer.once('Page.loadEventFired');
+      await peer.send('Page.reload');
+      await guestReady;
+      for (let i=0;i<50 && !await other("return !!window.__scene?.getAnimals()");i++) await sleep(100);
+      await sleep(200);
+      if (!(await other("return !!localStorage.getItem('catlamp.token')"))) break;
+    }
     await other("localStorage.removeItem('lamp.plan.v1.rain'); __scene.setTheme('stars'); $('people').click()");
     for (let i = 0; i < 60 && !await other("return !!document.querySelector('#rooms button')"); i++) await sleep(100);
     await other(`

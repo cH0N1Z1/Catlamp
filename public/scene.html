@@ -91,6 +91,24 @@
     <div class="phone-cap" aria-hidden="true"><i></i><span></span><i></i></div>
     <div class="row"><h2 id="room-title">一起自习</h2><button class="close" aria-label="收起一起自习">×</button></div>
     <div id="lobby">
+      <div id="account">
+        <div id="account-in" hidden>
+          <div class="row"><span class="account-chip">已登录：<b id="account-name"></b></span><button id="account-logout" type="button">退出登录</button></div>
+        </div>
+        <div id="account-out">
+          <div class="row tabs">
+            <button id="auth-tab-login" type="button" aria-pressed="true">登录</button>
+            <button id="auth-tab-register" type="button" aria-pressed="false">注册</button>
+          </div>
+          <form id="auth-form">
+            <label>用户名<input id="auth-username" maxlength="16" placeholder="2–16 位字母/数字/下划线/中文" autocomplete="username"></label>
+            <label id="auth-nickname-row" hidden>昵称（可选）<input id="auth-nickname" maxlength="12" placeholder="留空使用用户名" autocomplete="off"></label>
+            <label>密码<input id="auth-password" type="password" maxlength="64" placeholder="至少 6 位" autocomplete="current-password"></label>
+            <button id="auth-submit" class="primary wide" type="submit">登录</button>
+          </form>
+          <div id="auth-feedback" role="status"></div>
+        </div>
+      </div>
       <label>我的昵称<input id="nickname" maxlength="12" placeholder="取个名字再进屋" autocomplete="nickname"></label>
       <div class="row tabs">
         <button id="browse-tab" aria-pressed="true">串门</button>

@@ -1,5 +1,6 @@
 import { tagChoices } from './settings.mjs';
 import { savedPlan, savedDecor } from './editor.js';
+import { createAuth } from './auth.js';
 const el = id => document.getElementById(id);
 const node = (tag, text, cls = '') => {
   const item = document.createElement(tag);
@@ -25,6 +26,14 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
   const act = (type, data = {}) => request('act', { ...credentials, type, ...data });
   for (const t of themes) el('theme').add(new Option(t.name, t.id));
   try { el('nickname').value = localStorage.getItem('lamp.name') || ''; } catch {}
+  const auth = createAuth({
+    onUser(user) {
+      const nick = el('nickname');
+      if (!nick) return;
+      nick.readOnly = !!user;
+      if (user) nick.value = user.nickname;
+    },
+  });
 
   const selected = new Set();
   let available = [];
@@ -258,8 +267,10 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     busy = true;
     feedback('正在进屋…');
     try {
-      const { pid, roomId, token } = await request('enter', { name, avatar: 'cat', ...options });
-      const session = { pid, roomId, token };
+      const entered = await request('enter', {
+        name, avatar: 'cat', token: auth.token || '', ...options,
+      });
+      const session = { pid: entered.pid, roomId: entered.roomId, token: entered.token };
       try {
         localStorage.setItem('lamp.name', name);
         sessionStorage.setItem('lamp.room', JSON.stringify(session));

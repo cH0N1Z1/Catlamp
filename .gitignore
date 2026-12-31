@@ -1,6 +1,7 @@
 # runtime / local only
 node_modules/
 *.log
+data/
 新手指南.md
 public/__test_tone.wav
 public/music/

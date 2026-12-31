@@ -50,6 +50,13 @@ const PRESENCE_MIN_MS = 60;
 const INTERACT_MIN_MS = 120;
 const MUSIC_MIN_MS = 500;
 const MAX_MUSIC_URL = 500;
+const DATA_DIR = process.env.CATLAMP_DATA || path.join(ROOT, "data");
+const USERS_FILE = path.join(DATA_DIR, "users.json");
+const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const AUTH_WINDOW_MS = 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 20;
+const USERNAME_RE = /^[A-Za-z0-9_\u4e00-\u9fa5]{2,16}$/;
 const POSES = new Set(["walk", "idle", "sit", "loaf", "sleep", "jump"]);
 
 const THEMES = {
@@ -109,6 +116,93 @@ const BAD_PATTERNS = [
 const rooms = new Map();
 let nextMessageId = 1;
 let nextTrackId = 1;
+
+/* ------------------------------------------------------------------ */
+/*  accounts (users.json + sessions.json under the data directory)     */
+/* ------------------------------------------------------------------ */
+
+let users = [];
+let sessions = {};
+let nextUserId = 1;
+const authHits = new Map(); // ip -> { count, resetAt }
+
+function loadAuthData() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
+    if (Array.isArray(raw.users)) users = raw.users.filter((u) => u && u.id && u.username && u.salt && u.hash);
+    if (Number.isFinite(raw.nextUserId)) nextUserId = Math.max(1, raw.nextUserId);
+    else if (users.length) nextUserId = Math.max(...users.map((u) => u.id)) + 1;
+  } catch (_) { /* first run */ }
+  try {
+    const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) sessions = raw;
+  } catch (_) { /* first run */ }
+  const now = Date.now();
+  for (const [token, s] of Object.entries(sessions)) {
+    if (!s || !s.expiresAt || s.expiresAt <= now) delete sessions[token];
+  }
+}
+
+function saveUsers() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(USERS_FILE, JSON.stringify({ nextUserId, users }, null, 2));
+  } catch (err) { console.error("save users failed:", err.message); }
+}
+
+function saveSessions() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2));
+  } catch (err) { console.error("save sessions failed:", err.message); }
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function verifyPassword(password, user) {
+  try {
+    const actual = crypto.scryptSync(password, user.salt, 64);
+    const expected = Buffer.from(user.hash, "hex");
+    return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
+  } catch (_) { return false; }
+}
+
+function publicUser(u) {
+  return { id: u.id, username: u.username, nickname: u.nickname, createdAt: u.createdAt };
+}
+
+function createSession(userId) {
+  const token = crypto.randomBytes(24).toString("hex");
+  sessions[token] = { userId, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL_MS };
+  saveSessions();
+  return token;
+}
+
+function resolveSession(token) {
+  if (typeof token !== "string" || !token) return null;
+  const s = sessions[token];
+  if (!s) return null;
+  if (!s.expiresAt || s.expiresAt <= Date.now()) { delete sessions[token]; return null; }
+  return users.find((u) => u.id === s.userId) || null;
+}
+
+function bearerToken(req, url) {
+  const header = req.headers && req.headers.authorization ? String(req.headers.authorization) : "";
+  if (/^Bearer\s+/i.test(header)) return header.replace(/^Bearer\s+/i, "").trim();
+  return (url && url.searchParams.get("token")) || "";
+}
+
+function allowAuth(req) {
+  const ip = (req.socket && req.socket.remoteAddress) || "unknown";
+  const now = Date.now();
+  const rec = authHits.get(ip);
+  if (!rec || rec.resetAt <= now) { authHits.set(ip, { count: 1, resetAt: now + AUTH_WINDOW_MS }); return true; }
+  if (rec.count >= AUTH_MAX_ATTEMPTS) return false;
+  rec.count += 1;
+  return true;
+}
 
 function createRoom({ name, theme, custom, createdBy, tags = [], plan = null, decor = null }) {
   const now = Date.now();
@@ -186,6 +280,7 @@ function publicPlayer(p) {
   return {
     id: p.id,
     name: p.name,
+    username: p.username || null,
     avatar: p.avatar,
     spot: p.spot,
     covered: !!p.covered,
@@ -498,6 +593,18 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && pathname === "/api/act") {
     return handleAction(req, res);
   }
+  if (req.method === "POST" && pathname === "/api/register") {
+    return handleRegister(req, res);
+  }
+  if (req.method === "POST" && pathname === "/api/login") {
+    return handleLogin(req, res);
+  }
+  if (req.method === "POST" && pathname === "/api/logout") {
+    return handleLogout(req, res, url);
+  }
+  if (req.method === "GET" && pathname === "/api/me") {
+    return handleMe(req, res, url);
+  }
   return fail(res, 404, "NOT_FOUND", "没有这个接口");
 }
 
@@ -557,13 +664,73 @@ function openStream(req, res, params) {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/*  account handlers                                                    */
+/* ------------------------------------------------------------------ */
+
+async function handleRegister(req, res) {
+  if (!allowAuth(req)) return fail(res, 429, "TOO_FAST", "试得太频繁了，过一会儿再来");
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
+  const username = cleanText(body.username, 24);
+  if (!USERNAME_RE.test(username)) {
+    return fail(res, 400, "BAD_USERNAME", "用户名 2–16 位，只能含字母、数字、下划线或中文");
+  }
+  const password = typeof body.password === "string" ? body.password : "";
+  if (password.length < 6 || password.length > 64) return fail(res, 400, "BAD_PASSWORD", "密码至少 6 位");
+  if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+    return fail(res, 409, "USER_TAKEN", "这个用户名已经被注册了");
+  }
+  const nickname = cleanText(body.nickname, MAX_NAME_LEN) || Array.from(username).slice(0, MAX_NAME_LEN).join("");
+  const salt = crypto.randomBytes(16).toString("hex");
+  const user = {
+    id: nextUserId++, username, nickname, salt,
+    hash: hashPassword(password, salt), createdAt: Date.now(),
+  };
+  users.push(user);
+  saveUsers();
+  const token = createSession(user.id);
+  return sendJson(res, 200, { ok: true, token, user: publicUser(user) });
+}
+
+async function handleLogin(req, res) {
+  if (!allowAuth(req)) return fail(res, 429, "TOO_FAST", "试得太频繁了，过一会儿再来");
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
+  const username = cleanText(body.username, 24).toLowerCase();
+  const password = typeof body.password === "string" ? body.password : "";
+  const user = users.find((u) => u.username.toLowerCase() === username);
+  if (!user || !password || password.length > 64 || !verifyPassword(password, user)) {
+    return fail(res, 401, "BAD_LOGIN", "用户名或密码不对");
+  }
+  const token = createSession(user.id);
+  return sendJson(res, 200, { ok: true, token, user: publicUser(user) });
+}
+
+function handleMe(req, res, url) {
+  const user = resolveSession(bearerToken(req, url));
+  if (!user) return fail(res, 401, "NO_LOGIN", "还没有登录");
+  return sendJson(res, 200, { ok: true, user: publicUser(user) });
+}
+
+async function handleLogout(req, res, url) {
+  let token = bearerToken(req, url);
+  try {
+    const body = await readJsonBody(req);
+    if (body && typeof body.token === "string" && body.token) token = body.token;
+  } catch (_) { /* empty body is fine */ }
+  if (token && sessions[token]) { delete sessions[token]; saveSessions(); }
+  return sendJson(res, 200, { ok: true });
+}
+
 async function handleEnter(req, res) {
   let body;
   try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
   const mode = ["random", "room", "create"].includes(body.mode) ? body.mode : "random";
   const avatar = Object.prototype.hasOwnProperty.call(AVATARS, body.avatar) ? body.avatar : null;
   if (!avatar) return fail(res, 400, "BAD_AVATAR", "这只小动物不在小屋里");
-  const name = cleanText(body.name, MAX_NAME_LEN);
+  const account = resolveSession(typeof body.token === "string" ? body.token : "");
+  const name = account ? account.nickname : cleanText(body.name, MAX_NAME_LEN);
   if (!name) return fail(res, 400, "BAD_NAME", "先给自己起个小名字吧");
   const cid = typeof body.cid === "string" ? body.cid.slice(0, 64) : "";
   if (body.cid) removeByCid(cid);
@@ -615,6 +782,8 @@ async function handleEnter(req, res) {
   const now = Date.now();
   const player = {
     id: pid, cid, token, name, avatar, spot: spotId,
+    username: account ? account.username : null,
+    userId: account ? account.id : null,
     covered: !!(spot && spot.kind === "box"),
     focusing: false, focusSince: 0, joinedAt: now,
     lastSeenAt: now,
@@ -888,6 +1057,8 @@ function start() {
     console.log(`灯下小屋 ready: http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
   });
 }
+
+loadAuthData();
 
 if (require.main === module) {
   process.on("SIGINT", () => {
