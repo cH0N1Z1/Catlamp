@@ -18,7 +18,7 @@
 - **今日记录**按本地完成日期统计整轮专注，显示分钟数、轮数和完成时间。暂停时间、放弃的轮次、休息都不计入。记录留在当前浏览器的 localStorage，页面刷新从 sessionStorage 恢复倒计时，关闭标签页后不保证恢复。
 - **右上角**点「一起自习」，输入昵称，选主题建房或加入开放小屋。每屋上限 12 人（足够 8 人同时测试），共享主题、布置、成员列表、在线与专注状态、聊天。同房能看到其他人的小绿猫：移动、坐下、上床睡觉、钻纸箱、台灯与纸箱盖等互动实时同步；点别人的猫可看昵称和专注状态，聊天时消息会从发送者猫头顶冒出气泡。每个人只操控自己那一只猫。
 - **账号**：在「一起自习」面板顶部可以注册 / 登录账号（用户名 2–16 位字母数字下划线中文，密码至少 6 位，昵称可选）。登录后进入房间会用账号昵称并锁定昵称输入框，登录状态保存在当前浏览器（30 天有效），可随时退出；不登录仍可用游客昵称直接进房。账号存在服务器的 `data/users.json`（密码为 scrypt 加盐哈希），服务器重启不丢；`data/` 不纳入 git，换机器部署时记得单独备份。
-- **离房**不会中断自己的计时。短暂断线可重连，服务器保留座位约 8 秒。聊天每条最多 120 字，保留最近 100 条。空房删除。服务优雅重启（部署/热更新）时房间、聊天、播放队列会以快照恢复（见「怎么维护 · 热更新」）；进程崩溃或强杀重启后房间和聊天清空。房间对可访问本服务的人开放。
+- **离房**不会中断自己的计时。短暂断线可重连，服务器保留座位约 8 秒。聊天每条最多 120 字，保留最近 100 条。空房删除。服务优雅重启（部署/热更新）时房间、聊天、播放队列、电视放映单会以快照恢复（见「怎么维护 · 热更新」）；进程崩溃或强杀重启后房间和聊天清空。房间对可访问本服务的人开放。
 - **本机试用多人**打开两个独立标签页，第一个创建，第二个输入另一昵称后在列表中加入。点刷新更新列表。两个标签页独立计时，同一浏览器共享今日记录。
 
 ## 现在能做什么
@@ -32,9 +32,10 @@
   - 每间房的壁纸（点/条纹/星星/太阳/木板）、窗户所在墙和大小、壁饰图案、串灯位置与灯色也都不一样。
 - **多人联机同步**：`public/peers.js` 为同房其他成员各渲染一只青柠猫，按真实时间插值移动并同步姿态、朝向、隐藏状态；本地每 100ms 上报一次 `presence`（状态变化即时上报，前端 70ms 合并），家具互动走 `interact` 事件与房间共享状态，新进房可立刻看到当前所有人的猫和已开关的灯/纸箱。同步与插值由定时器驱动，切到后台标签页也不会停摆。
 - **房间唱片机（VRChat 风格共享播放器）**：每个主题房间右前方摆着一台唱片机。**单击**它打开面板，**双击**它播放或暂停（播放时黑胶会转）。面板里有：显示当前歌名/点播人/状态（播放中、缓冲中、已暂停、无法播放）的转盘卡、**可拖动进度条**（当前时间/总时长）、上一首/播放暂停/下一首、**列表循环 🔁 / 单曲循环 🔂**、**本机音量滑块与静音**（只影响自己，存在本地）、共享**播放队列**（最多 30 首，点歌名切歌、× 移除）以及「加入队列」和「加入并播放」。支持粘贴 http(s) 音频直链（mp3 / m4a / ogg / wav / flac）、网易云歌曲链接或网易云 iframe 插件代码（自动取歌 id 转外链）。播放、暂停、跳转进度、切歌、循环模式和队列都会实时同步给同房所有人，新进房自动跟上进度；一首播完按循环模式切下一首或重播。浏览器拦截自动播放时按钮会变成「点击收听」。也可以把 mp3 放进 `public/music/` 用 `http://你的地址/music/xxx.mp3` 分享。网易云只有能免费播放的歌曲外链有效，VIP/付费或版权受限会提示「无法播放」。
+- **电视机（B 站视频放映机）**：每个主题房间后墙边都有一台像素复古电视机（木柜 + 天线 + 屏幕，固定家具，自动补齐）。**单击**电视机打开面板，**双击**它播放或暂停。面板里有：当前视频标题/点播人/状态、**进度条**（按房间时钟估算，可拖动让所有人一起跳转；时长来自 B 站公开接口）、⏮ / 播放暂停 / ⏭、**⛶ 放大观看**（把画面放大到屏幕中央，此时可直接点 B 站播放器操作），以及共享**放映单**（最多 30 个视频，点标题播放、× 移除）和「加入放映单 / 加入并播放」。支持粘贴 `bilibili.com/video/BV…` 链接、`b23.tv` 短链、B 站 iframe 嵌入代码，或直接填 `BV号`；加入时自动从 B 站接口取标题与时长（取不到就用占位标题，仍可播放）。画面是投影在 3D 电视屏幕上的网页播放器：跟着镜头旋转倾斜、从背后看自动隐藏，待机时屏幕显示像素电视图标、暂停时显示像素暂停符号。播放、暂停、切换、进度实时同步给同房所有人，新进房自动按当前进度打开；播放中可按片长自动接下一个。VIP、付费或仅限 App 的视频可能无法播放（B 站嵌入播放器的限制）。
 - **3D 旋转观察**：three.js 在浏览器里实时建模；全屏画布，计时和同房面板可收起。拖动旋转、滚轮或双指缩放、`R` 重置视角、`H` 隐藏提示。几何体按设备分辨率渲染并开启抗锯齿（DPR 上限 2），像素纹理仍保持 NearestFilter，旋转时边缘不再锯齿、不再发糊。
 - **手绘青柠猫 & 操控**：`WASD` 直接操控走路（相对镜头方向），家具按可见轮廓做碰撞体积，会沿边滑动、走不进家具里。`空格` 蹦上最近能跳到的家具（床/书桌椅/坐垫），落在靠你最近的家具顶面位置；**在家具顶面也能用 WASD 自由走动**（不会锁死在固定点），走到有地面的一侧边缘会自动跳下地面，面朝墙或床头则停在边缘；站在家具上按 `空格` 也会跳回地面，附近没家具时原地蹦一下。也可点地板或地毯寻路，点书桌、茶几、床、扶手椅、圆凳、坐垫可跳上去。点猫冒出昵称，双击跳一下。左下角有一排像素**动作按钮**：站立 / 坐下 / 趴着 / 睡觉 / 跳（再点一次已选的按钮恢复自动）。平时会一直醒着站着，**长时间不动**（约 60 秒趴下、90 秒睡着；在床上更快）才自动揣手睡觉；睡姿时头顶会飘出大小不一的像素 `Zzz`，坐着/趴着姿势改变时尺寸不变。`Q` / `E` 或方向键转视角，`R` 重置视角，`H` 隐藏提示。
-- **避障与碰撞**：`public/navigation.mjs` 对每个主题的家具占地外扩猫身半宽做寻路与碰撞；`CAT_RADIUS = 0.45` 对应猫身约 0.9 宽的可见体积（细尾巴尖可轻擦家具边）。`FURNITURE_FOOTPRINTS` 按家具模型实测的可见轮廓校准：圆凳 r0.56、坐垫 r0.58、茶几 r0.82、书架 1.43×0.31、书桌 1.80×0.775、床 1.58×1.90（中心略偏）、扶手椅 1.03×0.84、唱片机 0.77×0.67、望远镜 0.32×1.10（带偏移）；灯罩、植物枝叶、箱盖等高处/薄片不算地面障碍。家具顶面可行走区域定义在 `FURNITURE_TOP_AREAS`（床、书桌、茶几、扶手椅、圆凳、坐垫），WASD 直控用同一套障碍做逐帧碰撞和贴边滑动。无法直达的落点取附近可达位置。下床/出箱/走边回到地面可达点。角色纸片只绕竖轴旋转，俯视时补偿高度。
+- **避障与碰撞**：`public/navigation.mjs` 对每个主题的家具占地外扩猫身半宽做寻路与碰撞；`CAT_RADIUS = 0.45` 对应猫身约 0.9 宽的可见体积（细尾巴尖可轻擦家具边）。`FURNITURE_FOOTPRINTS` 按家具模型实测的可见轮廓校准：圆凳 r0.56、坐垫 r0.58、茶几 r0.82、书架 1.43×0.31、书桌 1.80×0.775、床 1.58×1.90（中心略偏）、扶手椅 1.03×0.84、唱片机 0.77×0.67、电视机 0.82×0.34、望远镜 0.32×1.10（带偏移）；灯罩、植物枝叶、箱盖等高处/薄片不算地面障碍。家具顶面可行走区域定义在 `FURNITURE_TOP_AREAS`（床、书桌、茶几、扶手椅、圆凳、坐垫），WASD 直控用同一套障碍做逐帧碰撞和贴边滑动。无法直达的落点取附近可达位置。下床/出箱/走边回到地面可达点。角色纸片只绕竖轴旋转，俯视时补偿高度。
 - **像素特效**（`public/effects.js`）：唱片机播放时从唱片机上方冒出大小不一、颜色各异的像素音符（♪ ♫ ♬ ♩ ♭ ♯，带描边），暂停/无法播放时停止冒新音符；小猫睡着时头顶飘出大大小小的像素 `Zzz` 并逐渐变大消失。
 - **小而少的文字 UI**：左上角只保留像素时钟、`25:00` 倒计时、`✦ 0` 今日分钟数与像素播放/暂停图标按钮（文字标签只留在无障碍 `aria-label`/`title` 与打开的面板里）；右上角两个像素/线条图标（布置、一起自习）不再显示文字；底部配色点改成像素方块，左下角是像素小猫动作栏。测试用 `tools/effects_shot.js` 可截 `shots/effects-notes.png`、`shots/effects-zzz.png`。
 - **纸箱与灯** 单击纸箱开合，双击进出。藏起来后直接点地面也能出箱。双击台灯或落地灯切换灯光，多件同款也能分别操作。平时按 Q / E 转视角。
@@ -103,6 +104,7 @@ CatLamp/
 │  ├─ peers.js              # 同房其他成员的小绿猫：同步、插值、昵称状态卡、聊天气泡
 │  ├─ effects.js            # 像素特效：唱片机冒音符、睡觉冒 Zzz
 │  ├─ music.js              # 房间播放器：共享播放列表、点歌/切歌/删除、同步播放进度
+│  ├─ tv.js                 # 房间电视机：B 站放映单、把播放器画面投影到 3D 电视屏幕
 │  ├─ auth.js               # 账号界面：注册 / 登录 / 退出，token 存在 localStorage
 │  └─ vendor/               # three.js 本地文件（three.module.js / three.core.js / 许可证）
 ├─ server/
@@ -133,7 +135,7 @@ CatLamp/
 这个项目没有构建步骤：前端是原生 ES Module，改完 `public/` 里的文件，刷新浏览器就能看到。服务端负责静态文件、房间、聊天和状态广播，改了 `server/server.js` 才需要重启。
 
 - **运行 / 重启**：`cd D:\虫的项目\CatLamp` → `npm start`；如果 5181 被旧进程占着，先结束占用 5181 的 node 进程再启动。
-- **热更新（静默、不断线）**：收到 `SIGTERM / SIGINT`（`systemctl restart catlamp`、Ctrl+C）时，旧进程会把全部房间状态同步写入 `data/live-state.json`（成员、座位、猫的位置姿态 presence、聊天、自定义房间、播放队列/进度/循环、专注倒计时、互动状态），每 4 秒也会周期性快照一次兜底崩溃；新进程启动时读回（30 分钟内有效、读后删除）。浏览器里的 EventSource 约 1.5 秒后自动重连回原座位，短断线不显示任何提示（超过 5 秒才在人数处显示「重连中」）。若新进程的 `public/` 资源指纹（`/api/version`）变化，页面会在 SSE 重连拿到 `state.version` 后**自动静默刷新一次**（`sessionStorage` 记录已刷新版本防循环），刷新后凭本地会话 `POST /api/resume` 回到原房间；所以线上更新只需 `git pull && systemctl restart catlamp`，玩家不会被踢下线、音乐不断、聊天/队列/猫的位置都在。
+- **热更新（静默、不断线）**：收到 `SIGTERM / SIGINT`（`systemctl restart catlamp`、Ctrl+C）时，旧进程会把全部房间状态同步写入 `data/live-state.json`（成员、座位、猫的位置姿态 presence、聊天、自定义房间、播放队列/进度/循环、电视放映单/进度、专注倒计时、互动状态），每 4 秒也会周期性快照一次兜底崩溃；新进程启动时读回（30 分钟内有效、读后删除）。浏览器里的 EventSource 约 1.5 秒后自动重连回原座位，短断线不显示任何提示（超过 5 秒才在人数处显示「重连中」）。若新进程的 `public/` 资源指纹（`/api/version`）变化，页面会在 SSE 重连拿到 `state.version` 后**自动静默刷新一次**（`sessionStorage` 记录已刷新版本防循环），刷新后凭本地会话 `POST /api/resume` 回到原房间；所以线上更新只需 `git pull && systemctl restart catlamp`，玩家不会被踢下线、音乐不断、聊天/队列/猫的位置都在。
 - **离开后也能回位（幽灵座位）**：玩家因断线超时/更新/关标签页被移出时，服务器保留其「幽灵记录」30 分钟（含令牌、座位、猫位置、该房间的聊天与歌单）；页面重开时凭浏览器本地保存的会话自动 `POST /api/resume` 恢复原房间、原座位和猫的位置（空房解散了也会重建），无需手动重新加入。主动点「离开」或被同浏览器新标签顶替不保留幽灵。老玩家真被彻底清掉（超过 30 分钟或换了浏览器）就只能重新进房。`data/` 仍不进 git，换机器备份即可。
 - **改房间家具摆放**：编辑 `public/layouts.mjs` 顶部的 `FURNITURE_LAYOUTS`（每项有 `x/z/ry/approach`，`approach` 是走到家具旁边的局部偏移）。`type` 决定用哪个建模函数。
 - **家具落点** 在 public/layouts.mjs 的 FURNITURE_SURFACES 设置局部坐标，y 对应承托面高度，角色始终保持原尺寸。
@@ -143,6 +145,7 @@ CatLamp/
 - **多人同步** 本地状态在 scene.js 的 reportSelf 汇总并经 lobby.js 的 reportPresence 上报；同房其他猫由 public/peers.js 渲染、插值、显示昵称状态卡和头顶气泡。改 presence 字段需同步核对 server/server.js 的 sanitizePresence。
 - **底部操作提示**：现在默认不显示。想改文案就编辑 `public/scene.html` 里的 `<div class="hint" id="hint">` 直接写文字（写空即隐藏）；它同时兼作临时提示条（如「钻进纸箱里啦」），完全删掉元素也可以，`showHint` 会安全跳过。
 - **播放器** 逻辑在 `public/music.js`，界面在 `public/scene.html` 的 `#music`；唱片机是固定家具：建模在 `public/furniture.js` 的 `recordPlayer`、各主题位置在 `public/layouts.mjs`、黑胶旋转由 `updatePlayer` 驱动；服务端播放列表在 `server/server.js` 的 `room.music`，改字段时同步核对 `publicMusic` 与 `normalizeMusicUrl`。唱片机属于房间固定设施，不进装修清单（`room-plan.mjs` 的 `expandPlan` 会自动补上，旧存档的房间也有）。
+- **电视机** 逻辑在 `public/tv.js`，界面在 `public/scene.html` 的 `#video`，屏幕叠加层是 `#tv-screen`（DOM iframe 用投影矩阵贴在 3D 屏幕四角上；`scene.js` 的 `updateTvScreen` 负责投影和朝向判断）；电视机建模在 `public/furniture.js` 的 `tv`、各主题位置在 `public/layouts.mjs`，屏幕四角由 `furniture.getScreenCorners("tv")` 提供；服务端放映单在 `server/server.js` 的 `room.video`，改字段时同步核对 `publicVideo`、`bilibiliIds`、`normalizeVideoInput` 与 `fetchBilibiliMeta`。电视机同样是固定设施，`room-plan.mjs` 的 `expandPlan` 会自动补上。
 - **加新检查**：改 `tools/scene_check.js`，用 `window.__scene` 的 debug 接口（`getAnimals / getInteraction / selectAnimal / moveAnimal / surfaceScreenPoint / furnitureScreenPoint / floorScreenPoint` 等）。改完必须跑上面「验证」里的命令。
 - **不要碰 9333 端口**：检查脚本用 9334+ 的独立 profile；用户自己的浏览器调试端口是 9333。
 
@@ -155,7 +158,7 @@ CatLamp/
 ## 服务端说明
 
 - 默认 `HOST=127.0.0.1`、`PORT=5181`，可用环境变量覆盖。
-- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称；`POST /api/resume`（roomId + pid + token）静默回到原座位；`GET /api/version` 返回前端资源指纹；设置 `CATLAMP_ADMIN_TOKEN` 后 `POST /api/admin/shutdown`（请求头 `x-admin-token`）可优雅停止（未设置时为 404）。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
+- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称；`POST /api/resume`（roomId + pid + token）静默回到原座位；`GET /api/version` 返回前端资源指纹；设置 `CATLAMP_ADMIN_TOKEN` 后 `POST /api/admin/shutdown`（请求头 `x-admin-token`）可优雅停止（未设置时为 404）。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）、`video`（add / play / pause / seek / next / prev / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact`、`music` 和 `video`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
 - 服务端优雅重启会从 `data/live-state.json` 恢复房间和聊天（崩溃、强杀不保留）；账号与会话在 `data/users.json`、`data/sessions.json`，重启始终保留。本机今日记录保留。以后要做在线时长、礼物、装扮、跨会话存档，再引入 SQLite。
 - 只有青柠猫的原图和行走图通过 /art/ 提供。历史素材不对外提供。
 - 目前适合本机或可信局域网使用。没有账号、跨设备记录、私密房间或房主管理功能。浏览器回归检查使用 Chromium 内核，尚未在 Safari、Firefox 和真实手机上验证。

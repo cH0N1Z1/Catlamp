@@ -17,7 +17,7 @@ async function request(url, data) {
   return result;
 }
 
-export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onSelf }) {
+export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf }) {
   let stream, credentials, room, busy = false;
   let syncChain = Promise.resolve();
   let pendingPresence = null, presenceTimer = 0, lastPresenceSent = 0, lastInteractSent = 0;
@@ -266,6 +266,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     onSelf?.(null);
     onRoom?.(null);
     onMusic?.(null);
+    onVideo?.(null);
     el('cat-name').dataset.player='';
     clearSession();
     joinTheme(null);
@@ -313,6 +314,7 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     on('presence', data => onPresence?.(data.pid, data.presence));
     on('interact', data => onInteract?.(data));
     on('music', data => onMusic?.(data.music));
+    on('video', data => onVideo?.(data.video));
     on('bye', async () => {
       if (stream !== source) return;
       const mine = credentials;
@@ -422,12 +424,14 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     }
   })();
   const actMusic = (action, data = {}) => act('music', { action, ...data });
+  const actVideo = (action, data = {}) => act('video', { action, ...data });
 
   return {
     syncFocus,
     reportPresence,
     reportInteract,
     actMusic,
+    actVideo,
     open() {
       el('unread').hidden = true;
       if (!credentials) {

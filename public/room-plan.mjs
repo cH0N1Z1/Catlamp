@@ -5,7 +5,7 @@ import { models } from './settings.mjs';
 const names = {
   bed:'小床', desk:'书桌与台灯', plant:'绿植', stool:'圆凳', armchair:'扶手椅',
   bookshelf:'书架', table:'茶几', telescope:'望远镜', floorLamp:'落地灯',
-  box:'纸箱', rug:'地毯', cushion:'坐垫', recordPlayer:'唱片机',
+  box:'纸箱', rug:'地毯', cushion:'坐垫', recordPlayer:'唱片机', tv:'电视机',
 };
 export function catalog(theme, files) {
   const list = layoutFor(theme).filter(t => !['deskDecor','lamp'].includes(t.type))
@@ -25,7 +25,7 @@ export function catalog(theme, files) {
 }
 
 export function originalPlan(theme) {
-  return layoutFor(theme).filter(t=>!['deskDecor','lamp','recordPlayer'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
+  return layoutFor(theme).filter(t=>!['deskDecor','lamp','recordPlayer','tv'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
 }
 
 export const baseId = id => id.replace(/^copy:[0-9]{1,3}:/,'');
@@ -65,6 +65,12 @@ export function expandPlan(theme, plan, files) {
     const spec = items.find(t => t.id === 'recordPlayer');
     if (def && spec) result.push({ ...spec, id: 'recordPlayer', owner: 'recordPlayer' });
   }
+  // The TV is a fixed room fixture too: always present, even for older saved layouts.
+  if (!used.has('tv')) {
+    const def = layoutFor(theme).find(t => t.id === 'tv');
+    const spec = items.find(t => t.id === 'tv');
+    if (def && spec) result.push({ ...spec, id: 'tv', owner: 'tv' });
+  }
   return result;
 }
 
@@ -73,7 +79,7 @@ export function expandPlan(theme, plan, files) {
 const fit = {
   bed:[1.58,1.94], desk:[1.8,0.78], stool:[0.56,0.56], bookshelf:[1.43,0.31],
   table:[0.82,0.82], plant:[0.46,0.46], armchair:[1.03,0.96], cushion:[0.58,0.58],
-  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.34,0.34],
+  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.34,0.34], tv:[0.81,0.33],
 };
 function bounds(item) {
   const [w,h] = fit[item.type] || [item.size/2,item.size/2];

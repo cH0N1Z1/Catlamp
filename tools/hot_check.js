@@ -95,7 +95,12 @@ function attachConsole(cdp, errors) {
     if (p.type === "error") errors.push(`console.error: ${p.args.map((a) => a.value || a.description || "").join(" ")}`);
   });
   cdp.on("Log.entryAdded", (p) => {
-    if (p.entry && p.entry.level === "error") errors.push(`log: ${p.entry.text}`);
+    if (!p.entry || p.entry.level !== "error") return;
+    // A background presence heartbeat (/api/act) can land in the ~1s window
+    // while the old process is down; it is caught and retried, so the network
+    // log entry is expected noise during the simulated deploy.
+    if (/ERR_CONNECTION_REFUSED/.test(p.entry.text) && /\/api\/act$/.test(p.entry.url || "")) return;
+    errors.push(`log: ${p.entry.text}`);
   });
 }
 

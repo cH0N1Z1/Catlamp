@@ -15,16 +15,16 @@ function save(area, key, data) {
   catch { el('storage-note').textContent = '浏览器存储不可用，刷新后可能丢失记录。'; }
 }
 
-export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onSelf }) {
+export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf }) {
   let timer = read('sessionStorage', timerKey, idle(25));
   let records = read('localStorage', recordsKey, []);
   let today = day(Date.now());
   let focusMinutes = read('localStorage', 'lamp.minutes', 25);
-  const lobby = createLobby({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onSelf,
+  const lobby = createLobby({ themes, getTheme, joinTheme, hint, onRoom, onChat, onPresence, onInteract, onMusic, onVideo, onSelf,
     focusEnd: () => timer.rest ? 0 : timer.end,
   });
 
-  const PANELS = [['study', 'clock'], ['social', 'people'], ['music', null]];
+  const PANELS = [['study', 'clock'], ['social', 'people'], ['music', null], ['video', null]];
   function openSheet(id) {
     for (const [name, button] of PANELS) {
       const open = name === id;
@@ -38,6 +38,7 @@ export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, 
     el(name).querySelector('.close').onclick = () => openSheet(null);
   }
   el('music').querySelector('.close').onclick = () => openSheet(null);
+  el('video').querySelector('.close').onclick = () => openSheet(null);
   window.addEventListener('keydown', e => { if (e.key === 'Escape') openSheet(null); });
   el('scene').addEventListener('pointerdown', () => openSheet(null));
 
@@ -189,6 +190,7 @@ export function setupStudy({ themes, getTheme, joinTheme, hint, onRoom, onChat, 
     reportPresence: lobby.reportPresence,
     reportInteract: lobby.reportInteract,
     actMusic: lobby.actMusic,
+    actVideo: lobby.actVideo,
     openSheet,
     focusInfo: () => ({
       rest: !!timer.rest,

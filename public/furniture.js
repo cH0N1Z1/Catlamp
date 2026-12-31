@@ -133,6 +133,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
   const boxRigs = [];
   const lampRigs = [];
   const playerRigs = [];
+  const screenRigs = [];
 
 
   const add = (mesh, parent, opt = {}) => {
@@ -424,6 +425,46 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
 
       playerRigs.push({ id: g.userData.id, spin, playing: false, speed: 0 });
     },
+
+    tv(g) {
+      // Retro pixel TV on a low wooden cabinet, facing the room (+z).
+      // Cabinet
+      box(g, 1.52, 0.56, 0.58, mats.wood, 0, 0.34, 0);
+      box(g, 1.62, 0.08, 0.66, mats.woodDark, 0, 0.65, 0);
+      [[-0.66, -0.2], [0.66, -0.2], [-0.66, 0.2], [0.66, 0.2]].forEach(([x, z]) => {
+        box(g, 0.1, 0.08, 0.1, mats.dark, x, 0.04, z);
+      });
+      box(g, 0.64, 0.4, 0.04, mats.woodDark, -0.4, 0.36, 0.29);
+      box(g, 0.64, 0.4, 0.04, mats.woodDark, 0.4, 0.36, 0.29);
+      ball(g, 0.038, 6, 5, mats.brass, -0.16, 0.4, 0.32);
+      ball(g, 0.038, 6, 5, mats.brass, 0.16, 0.4, 0.32);
+      // Slim soundbar / set-top box on the cabinet lip
+      box(g, 0.9, 0.07, 0.16, mats.dark, 0, 0.725, 0.3);
+      box(g, 0.1, 0.025, 0.02, mats.accent, 0.3, 0.73, 0.385);
+
+      // TV body
+      const bodyY = 1.13;
+      box(g, 1.36, 0.86, 0.36, mats.woodDark, 0, bodyY, 0.04);
+      box(g, 1.42, 0.07, 0.4, mats.wood, 0, bodyY + 0.42, 0.04);
+      // Bezel + screen glass
+      box(g, 1.2, 0.72, 0.04, mats.dark, 0, bodyY + 0.03, 0.225);
+      const screenMat = new THREE.MeshBasicMaterial({ color: '#17262f', toneMapped: false });
+      const screen = plane(g, 1.12, 0.63, screenMat, 0, bodyY + 0.03, 0.249, { cast: false });
+      // Control strip: knobs + power LED
+      ball(g, 0.045, 6, 5, mats.brass, 0.42, 0.765, 0.23);
+      ball(g, 0.045, 6, 5, mats.brass, 0.26, 0.765, 0.23);
+      box(g, 0.07, 0.035, 0.02, mats.accent, -0.42, 0.765, 0.23);
+      // Rabbit-ear antenna
+      cyl(g, 0.018, 0.018, 0.64, 5, mats.brass, -0.26, bodyY + 0.74, 0.02, { rz: 0.52 });
+      cyl(g, 0.018, 0.018, 0.64, 5, mats.brass, 0.26, bodyY + 0.74, 0.02, { rz: -0.52 });
+      ball(g, 0.05, 6, 4, mats.brass, -0.48, bodyY + 1.0, 0.02);
+      ball(g, 0.05, 6, 4, mats.brass, 0.48, bodyY + 1.0, 0.02);
+
+      screenRigs.push({
+        id: g.userData.id, width: 1.12, height: 0.63,
+        cx: 0, cy: bodyY + 0.03, z: 0.256, mesh: screen,
+      });
+    },
   };
 
   layout.forEach((item) => {
@@ -499,6 +540,18 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       if (rig.speed > 0.002) active = true;
     }
     return active;
+  }
+
+  /** Four world-space corners of the TV screen (TL, TR, BR, BL) for overlays. */
+  function getScreenCorners(id = 'tv') {
+    const rig = screenRigs.find((r) => r.id === id);
+    const item = rig && registry.get(id);
+    if (!rig || !item || !item.visible) return null;
+    const w = rig.width / 2, h = rig.height / 2;
+    return [
+      [-w, rig.cy + h, rig.z], [w, rig.cy + h, rig.z],
+      [w, rig.cy - h, rig.z], [-w, rig.cy - h, rig.z],
+    ].map(([x, y, z]) => item.localToWorld(new THREE.Vector3(x, y, z)));
   }
 
   const toWorld = (item, lx, lz) => {
@@ -657,6 +710,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     updateLamp,
     updatePlayer,
     setPlayerPlaying,
+    getScreenCorners,
     setNight(value) { night = value; lampRigs.forEach(paintLamp); },
     setLampOn,
     toggleLamp(id) { return setLampOn(!lampFor(id)?.on,id); },
@@ -668,6 +722,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       boxRigs.length = 0;
       lampRigs.length = 0;
       playerRigs.length = 0;
+      screenRigs.length = 0;
     },
   };
 }

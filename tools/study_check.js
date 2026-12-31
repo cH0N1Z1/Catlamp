@@ -157,9 +157,11 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
       await sleep(350);
       await clickAt(recordPoint.x, recordPoint.y);
       await clickAt(recordPoint.x, recordPoint.y);
-      await waitUntil("__scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'", "双击唱片机暂停");
+      // The 0.6s test tone loops through the two-track queue, so the paused
+      // track may be either of them by now; only playing state matters here.
+      await waitUntil("__scene.getMusic().playing === false && __scene.getMusic().title !== ''", "双击唱片机暂停");
       for (let i = 0; i < 60 && !(await other("return __scene.getMusic().playing === false")); i++) await sleep(100);
-      check("播放与暂停状态同步给双方", await other("return __scene.getMusic().playing === false && __scene.getMusic().title === '测试小调'"));
+      check("播放与暂停状态同步给双方", await other("return __scene.getMusic().playing === false && __scene.getMusic().title !== ''"));
       // VRChat-style player extras: local volume / mute, shared repeat mode, shared seek.
       await run("const v=$('music-volume'); v.value='40'; v.dispatchEvent(new Event('input',{bubbles:true}))");
       check("音量滑块只改本机", await run("return __scene.getMusic().volume === 40 && $('music-volume-num').textContent === '40'") && (await other("return __scene.getMusic().volume")) === 80);
@@ -194,6 +196,53 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
       await waitUntil("__scene.getMusic().listLength === 0 && __scene.getMusic().title === ''", "清空播放列表后停止播放");
       await run("$('music').querySelector('.close').click()");
     } finally { try { fs.unlinkSync(toneFile); } catch (_) { /* already gone */ } }
+    // Room TV: a Bilibili video player on the TV furniture. Single click opens
+    // its panel, double click plays / pauses; the screening list is shared.
+    const tvPoint = await run("return __scene.furnitureScreenPoint('tv', [0, 1.16, 0.256])");
+    await clickAt(tvPoint.x, tvPoint.y);
+    await waitUntil("!document.getElementById('video').hidden", "单击电视机打开面板");
+    check("单击电视机打开电视面板", await run("return !$('video').hidden && $('music').hidden"));
+    await run("$('video-url').value = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'; $('video-name').value = '测试视频'; $('video-form').requestSubmit()");
+    await waitUntil("__scene.getVideo().listLength === 1 && __scene.getVideo().title === ''", "加入放映单但不自动播放");
+    check("B 站链接解析并进入放映单", await run("const v = __scene.getVideo(); return v.list[0].bvid === 'BV1xx411c7mD' && v.title === ''"));
+    await sleep(560);
+    await run("$('video-url').value = '<iframe src=\"//player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=1\"></iframe>'; $('video-form').requestSubmit()");
+    await waitUntil("__scene.getVideo().listLength === 2 && document.querySelectorAll('#video-list li').length === 2", "嵌入代码也能加入放映单");
+    check("播放列表显示两个 B 站视频", await run("return __scene.getVideo().list[1].bvid === 'BV1GJ411x7h7'"));
+    await shot('video-panel.png');
+    await run("$('video').querySelector('.close').click()");
+    await waitUntil("document.getElementById('video').hidden", "收起电视面板");
+    await clickAt(tvPoint.x, tvPoint.y);
+    await clickAt(tvPoint.x, tvPoint.y);
+    await waitUntil("__scene.getVideo().playing === true && __scene.getVideo().title === '测试视频'", "双击电视机播放");
+    await waitUntil("!__scene.getVideo().frameHidden && __scene.getVideo().frameSrc.includes('bvid=BV1xx411c7mD')", "电视屏幕加载 B 站播放器");
+    check("电视屏幕出现 B 站播放器并自动播放", await run("const v = __scene.getVideo(); return v.playing && v.frameSrc.includes('autoplay=1') && v.frameSrc.includes('page=2') && !document.getElementById('tv-screen').hidden"));
+    for (let i = 0; i < 60 && !(await other("return __scene.getVideo().playing === true && __scene.getVideo().title === '测试视频' && __scene.getVideo().listLength === 2")); i++) await sleep(100);
+    check("电视放映单同步到对方", await other("return __scene.getVideo().playing === true && __scene.getVideo().listLength === 2 && __scene.getVideo().frameSrc.includes('bvid=BV1xx411c7mD')"));
+    await clickAt(tvPoint.x, tvPoint.y);
+    await clickAt(tvPoint.x, tvPoint.y);
+    await waitUntil("__scene.getVideo().playing === false && __scene.getVideo().title === '测试视频'", "双击电视机暂停");
+    await waitUntil("__scene.getVideo().frameHidden", "暂停后收起播放器");
+    for (let i = 0; i < 60 && !(await other("return __scene.getVideo().playing === false && __scene.getVideo().frameHidden")); i++) await sleep(100);
+    check("播放与暂停状态同步给双方", await other("return __scene.getVideo().playing === false && __scene.getVideo().title === '测试视频'"));
+    await clickAt(tvPoint.x, tvPoint.y);
+    await waitUntil("!document.getElementById('video').hidden", "再次单击打开电视面板");
+    await run("$('video-expand').click()");
+    await waitUntil("document.getElementById('tv-screen').classList.contains('expanded') && !document.getElementById('tv-exit').hidden", "放大电视画面");
+    check("电视画面可以放大观看", await run("return __scene.getVideo().expanded === true"));
+    await run("$('tv-exit').click()");
+    await waitUntil("!document.getElementById('tv-screen').classList.contains('expanded') && document.getElementById('tv-exit').hidden", "退出电视放大");
+    await run("document.querySelectorAll('#video-list .music-pick')[1].click()");
+    await waitUntil("__scene.getVideo().title.includes('BV1GJ411x7h7') && __scene.getVideo().playing === true", "在放映单里点第二个视频");
+    for (let i = 0; i < 60 && !(await other("return __scene.getVideo().title.includes('BV1GJ411x7h7') && __scene.getVideo().playing === true")); i++) await sleep(100);
+    await run("$('video-next').click()");
+    await waitUntil("__scene.getVideo().title === '测试视频' && __scene.getVideo().playing === true", "下一个回到第一个视频");
+    await run("document.querySelector('#video-list .music-del').click()");
+    await waitUntil("__scene.getVideo().listLength === 1 && __scene.getVideo().title.includes('BV1GJ411x7h7')", "删除当前视频自动接下一个");
+    await run("document.querySelector('#video-list .music-del').click()");
+    await waitUntil("__scene.getVideo().listLength === 0 && __scene.getVideo().title === '' && __scene.getVideo().frameHidden", "清空放映单后电视待机");
+    check("清空放映单后双方回到待机", await other("return __scene.getVideo().listLength === 0 && __scene.getVideo().playing === false"));
+    await run("$('video').querySelector('.close').click()");
     await other("$('message').value = '<b>123</b>'; $('send').requestSubmit()");
     await waitUntil("document.querySelector('#messages').innerText.includes('<b>123</b>')", "聊天按纯文本显示");
     await run("$('start').click()");

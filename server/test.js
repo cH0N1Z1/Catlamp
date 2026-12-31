@@ -309,6 +309,59 @@ async function run() {
   await sB.waitFor((e) => e.event === "music" && e.data.music?.list?.length === 0, "B sees cleared playlist");
   console.log("PASS room music playlist: add / rate limit / netease / play / next / stale / remove / pause / clear");
 
+  /* room TV: Bilibili screening list shared by the whole room */
+  sB.clear();
+  const tv_badVideo = await act(A, "video", { action: "add", url: "https://example.com/not-a-video" });
+  must(tv_badVideo.status === 400 && tv_badVideo.data.error === "BAD_VIDEO", "reject non-bilibili video url");
+  const addVideo1 = await act(A, "video", {
+    action: "add", url: "https://www.bilibili.com/video/BV1xx411c7mD?p=2", title: "测试视频",
+  });
+  must(addVideo1.status === 200 && addVideo1.data.id && addVideo1.data.video.list.length === 1, "video add ok");
+  const v1 = addVideo1.data.video.list[0];
+  must(v1.bvid === "BV1xx411c7mD" && v1.page === 2 && v1.title === "测试视频" && v1.by === "小A", "video fields parsed from link");
+  const tv_videoEv = await sB.waitFor((e) => e.event === "video" && e.data.video?.list?.length === 1, "B receives video add");
+  must(tv_videoEv.data.video.current === null && tv_videoEv.data.video.playing === false, "adding a video does not auto-play");
+  const tooFastVideo = await act(A, "video", { action: "add", url: "BV1GJ411x7h7" });
+  must(tooFastVideo.status === 429 && tooFastVideo.data.error === "TOO_FAST", "video add rate limited");
+  await sleep(520);
+  const embed = '<iframe src="//player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=1&high_quality=1" scrolling="no" border="0"></iframe>';
+  const addVideo2 = await act(B, "video", { action: "add", url: embed });
+  must(addVideo2.status === 200 && addVideo2.data.video.list.length === 2, "embed snippet accepted");
+  must(addVideo2.data.video.list[1].bvid === "BV1GJ411x7h7" && addVideo2.data.video.list[1].title.includes("BV1GJ411x7h7"), "embed bvid + fallback title");
+  sB.clear();
+  const tv_playVideo = await act(A, "video", { action: "play", id: addVideo1.data.id });
+  must(tv_playVideo.status === 200 && tv_playVideo.data.video.playing === true && tv_playVideo.data.video.index === 0 && tv_playVideo.data.video.position >= 0, "video play ok");
+  const tv_playVideoEv = await sB.waitFor((e) => e.event === "video" && e.data.video?.playing === true, "B receives video play");
+  must(tv_playVideoEv.data.video.current.bvid === "BV1xx411c7mD" && tv_playVideoEv.data.video.current.page === 2, "video play payload");
+  await sleep(120);
+  sA.clear();
+  const tv_pauseVideo = await act(B, "video", { action: "pause" });
+  must(tv_pauseVideo.status === 200 && tv_pauseVideo.data.video.playing === false && tv_pauseVideo.data.video.position >= 0.05, "video pause keeps position");
+  await sA.waitFor((e) => e.event === "video" && e.data.video?.playing === false, "A receives video pause");
+  const tv_seekVideo = await act(A, "video", { action: "seek", position: 30 });
+  must(tv_seekVideo.status === 200 && Math.abs(tv_seekVideo.data.video.position - 30) < 0.5 && tv_seekVideo.data.video.playing === false, "video seek ok");
+  const tv_badSeekVideo = await act(A, "video", { action: "seek", position: -1 });
+  must(tv_badSeekVideo.status === 400 && tv_badSeekVideo.data.error === "BAD_POSITION", "reject negative video seek");
+  const tv_resumeVideo = await act(A, "video", { action: "play" });
+  must(tv_resumeVideo.status === 200 && tv_resumeVideo.data.video.playing === true && tv_resumeVideo.data.video.position >= 30, "video resume keeps seeked position");
+  sB.clear();
+  const tv_staleNext = await act(B, "video", { action: "next", from: 999999 });
+  must(tv_staleNext.status === 200 && tv_staleNext.data.video.current.id === addVideo1.data.id, "stale video next ignored");
+  const tv_nextVideo = await act(B, "video", { action: "next", from: addVideo1.data.id });
+  must(tv_nextVideo.status === 200 && tv_nextVideo.data.video.current.id === addVideo2.data.id && tv_nextVideo.data.video.playing === true && tv_nextVideo.data.video.position < 1, "video next advances");
+  await sB.waitFor((e) => e.event === "video" && e.data.video?.current?.id === addVideo2.data.id, "B sees video next");
+  const tv_prevVideo = await act(A, "video", { action: "prev" });
+  must(tv_prevVideo.status === 200 && tv_prevVideo.data.video.current.id === addVideo1.data.id, "video prev goes back");
+  const tv_removeVideo = await act(A, "video", { action: "remove", id: addVideo1.data.id });
+  must(tv_removeVideo.status === 200 && tv_removeVideo.data.video.list.length === 1 && tv_removeVideo.data.video.current.id === addVideo2.data.id, "removing current video advances");
+  const tv_badVideoAction = await act(A, "video", { action: "nope" });
+  must(tv_badVideoAction.status === 400 && tv_badVideoAction.data.error === "BAD_ACTION", "reject unknown video action");
+  sB.clear();
+  const tv_clearVideo = await act(A, "video", { action: "clear" });
+  must(tv_clearVideo.status === 200 && tv_clearVideo.data.video.list.length === 0 && tv_clearVideo.data.video.current === null, "video clear ok");
+  await sB.waitFor((e) => e.event === "video" && e.data.video?.list?.length === 0, "B sees cleared video list");
+  console.log("PASS room TV: add / embed parse / rate limit / play / pause / seek / next / prev / remove / clear");
+
   /* moderation: whole message replaced with a blessing */
   await sleep(360);
   const bad = await act(A, "chat", { text: "傻逼测试" });
@@ -464,6 +517,10 @@ async function hotRestart(dataDir) {
   must(added.status === 200 && added.data.id, "hot: add track");
   await act(a, "music", { action: "play", id: added.data.id });
   await sB.waitFor((e) => e.event === "music" && e.data.music?.playing === true, "music before restart");
+  const addedVideo = await act(a, "video", { action: "add", url: "https://www.bilibili.com/video/BV1xx411c7mD", title: "热更新视频" });
+  must(addedVideo.status === 200 && addedVideo.data.id, "hot: add video");
+  await act(a, "video", { action: "play", id: addedVideo.data.id });
+  await sB.waitFor((e) => e.event === "video" && e.data.video?.playing === true, "video before restart");
   await sleep(250);
 
   sA.abort(); sB.abort();
@@ -492,6 +549,8 @@ async function hotRestart(dataDir) {
   must(restored.room.music && restored.room.music.current?.title === "热更新之歌" && restored.room.music.playing === true, "music queue and playing state restored");
   must(restored.room.music.position >= 0.2, "music position keeps counting across restart");
   must(restored.room.music.list.length === 1, "music list restored");
+  must(restored.room.video && restored.room.video.current?.title === "热更新视频" && restored.room.video.playing === true, "video list and playing state restored");
+  must(restored.room.video.position >= 0.2 && restored.room.video.current.bvid === "BV1xx411c7mD", "video position keeps counting across restart");
 
   const sB2 = await connect(b, "hot-B2");
   must(sB2.state.room.players.length === 2, "B reconnects into restored room");

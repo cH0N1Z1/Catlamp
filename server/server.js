@@ -49,7 +49,9 @@ const CHAT_INTERVAL_MS = 320;
 const PRESENCE_MIN_MS = 60;
 const INTERACT_MIN_MS = 120;
 const MUSIC_MIN_MS = 500;
+const VIDEO_MIN_MS = 500;
 const MAX_MUSIC_URL = 500;
+const MAX_VIDEO_ITEMS = 30;
 const DATA_DIR = process.env.CATLAMP_DATA || path.join(ROOT, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
@@ -254,6 +256,7 @@ function createRoom({ name, theme, custom, createdBy, tags = [], plan = null, de
     messages: [],
     interactions: {},
     music: null,
+    video: null,
   };
   rooms.set(room.id, room);
   return room;
@@ -390,6 +393,156 @@ function publicMusic(music, now = Date.now()) {
   };
 }
 
+/**
+ * Room TV: Bilibili videos only. Accepts a video URL (bilibili.com/video/BV...),
+ * an embed snippet, a bare BV/av id, or a b23.tv short link (resolved here).
+ * Title and duration are filled from Bilibili's public view API when reachable.
+ */
+function bilibiliIds(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  if (!text || text.length > MAX_MUSIC_URL) return null;
+  const bv = text.match(/BV[0-9A-Za-z]{10}/);
+  let aid = "";
+  if (!bv) {
+    const av = text.match(/(?:^|[^0-9A-Za-z])av(\d{1,12})\b/i) || text.match(/[?&]aid=(\d{1,12})\b/);
+    if (av) aid = av[1];
+  }
+  if (!bv && !aid) return null;
+  const p = text.match(/[?&]p=(\d{1,3})\b/);
+  const page = p ? Math.max(1, Math.min(1000, Number(p[1]))) : 1;
+  return { bvid: bv ? bv[0] : "", aid, page };
+}
+
+async function resolveShortLink(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4500);
+  try {
+    const res = await fetch(url, {
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" },
+    });
+    return res.url || "";
+  } catch (_) {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function normalizeVideoInput(input) {
+  const raw = typeof input === "string" ? input.trim() : "";
+  if (!raw || raw.length > MAX_MUSIC_URL) return null;
+  const direct = bilibiliIds(raw);
+  if (direct) return direct;
+  const short = raw.match(/https?:\/\/(?:b23\.tv|bili2233\.cn)\/[0-9A-Za-z]+/i);
+  if (!short) return null;
+  const resolved = await resolveShortLink(short[0]);
+  return resolved ? bilibiliIds(resolved) : null;
+}
+
+const BILI_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+let biliCookieCache = null;
+
+/* Bilibili risk-controls bare datacenter requests (HTTP 412); anonymous
+   buvid cookies from its public fingerprint endpoint make the view API work. */
+async function bilibiliCookies(force = false) {
+  if (!force && biliCookieCache && Date.now() - biliCookieCache.at < 6 * 3600 * 1000) {
+    return biliCookieCache.value;
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
+  try {
+    const res = await fetch("https://api.bilibili.com/x/frontend/finger/spi", {
+      signal: ctrl.signal,
+      headers: { "User-Agent": BILI_UA, "Accept": "application/json" },
+    });
+    if (!res.ok) return "";
+    const json = await res.json();
+    const b3 = json && json.data && json.data.b_3;
+    if (!b3) return "";
+    const value = `buvid3=${b3}; buvid4=${(json.data.b_4) || ""}`;
+    biliCookieCache = { value, at: Date.now() };
+    return value;
+  } catch (_) {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBilibiliView(query, cookie) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 3000);
+  try {
+    const headers = {
+      "User-Agent": BILI_UA,
+      "Referer": "https://www.bilibili.com/",
+      "Origin": "https://www.bilibili.com",
+      "Accept": "application/json, text/plain, */*",
+    };
+    if (cookie) headers.Cookie = cookie;
+    const res = await fetch(`https://api.bilibili.com/x/web-interface/view?${query}`, {
+      signal: ctrl.signal, headers,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json && typeof json === "object" ? json : null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBilibiliMeta(ids) {
+  const query = ids.bvid ? `bvid=${encodeURIComponent(ids.bvid)}` : `aid=${encodeURIComponent(ids.aid)}`;
+  let json = await fetchBilibiliView(query, await bilibiliCookies());
+  // Risk-controlled or expired fingerprint: refresh the anonymous cookie once.
+  if (json && (json.code === -412 || json.code === -352)) {
+    json = await fetchBilibiliView(query, await bilibiliCookies(true));
+  }
+  if (!json || json.code !== 0 || !json.data) return null;
+  const data = json.data;
+  const pages = Array.isArray(data.pages) ? data.pages : [];
+  const page = pages.find((p) => Number(p.page) === ids.page);
+  const duration = Number.isFinite(page?.duration) ? page.duration : data.duration;
+  return {
+    title: cleanText(data.title, 80),
+    duration: Number.isFinite(duration) ? Math.max(0, Math.min(24 * 3600, Math.round(duration))) : 0,
+  };
+}
+
+function videoPosition(video, now = Date.now()) {
+  if (!video) return 0;
+  const pos = video.playing ? video.position + (now - video.startedAt) / 1000 : video.position;
+  return Math.max(0, Math.round(pos * 1000) / 1000);
+}
+
+function currentVideo(video) {
+  return video && video.index >= 0 ? video.list[video.index] || null : null;
+}
+
+function publicVideoTrack(t) {
+  return {
+    id: t.id, bvid: t.bvid || "", aid: t.aid || "", page: t.page || 1,
+    title: t.title, duration: t.duration || 0, by: t.by,
+  };
+}
+
+function publicVideo(video, now = Date.now()) {
+  if (!video) return null;
+  const track = currentVideo(video);
+  return {
+    list: video.list.map(publicVideoTrack),
+    index: video.index,
+    current: track ? publicVideoTrack(track) : null,
+    playing: !!video.playing,
+    position: videoPosition(video, now),
+  };
+}
+
 function globalStats() {
   let online = 0;
   for (const room of rooms.values()) online += room.players.size;
@@ -425,6 +578,7 @@ function roomSnapshot(room) {
     spots: room.spots,
     interactions: room.interactions,
     music: publicMusic(room.music),
+    video: publicVideo(room.video),
     players: [...room.players.values()].map(publicPlayer),
   };
 }
@@ -470,6 +624,13 @@ function broadcastMusic(room) {
   }
 }
 
+function broadcastVideo(room) {
+  const payload = { video: publicVideo(room.video) };
+  for (const p of room.players.values()) {
+    if (p.res) sseWrite(p.res, "video", payload);
+  }
+}
+
 function deleteRoomIfEmpty(room) {
   if (room.players.size > 0) return false;
   // disband: the chat history of this session is intentionally dropped
@@ -494,7 +655,7 @@ function rememberGhost(room, player) {
       plan: room.plan || null, decor: room.decor || null, custom: !!room.custom,
       createdBy: room.createdBy || null, createdAt: room.createdAt, capacity: room.capacity,
       messages: room.messages.slice(), interactions: { ...room.interactions },
-      music: room.music || null,
+      music: room.music || null, video: room.video || null,
     },
   });
   while (ghosts.size > GHOST_MAX) ghosts.delete(ghosts.keys().next().value);
@@ -881,7 +1042,7 @@ async function handleEnter(req, res) {
     focusing: false, focusSince: 0, focusUntil: 0, joinedAt: now,
     lastSeenAt: now, graceMs: 0,
     lastChatAt: 0, connected: false, res: null,
-    presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
+    presence: null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0, lastVideoAt: 0,
     pendingTimer: null, disconnectTimer: null,
   };
   room.players.set(pid, player);
@@ -1169,6 +1330,136 @@ async function handleAction(req, res) {
 
     return fail(res, 400, "BAD_ACTION", "不支持的音乐操作");
   }
+  if (type === "video") {
+    const now = Date.now();
+    const action = String(body.action || "");
+    if (!room.video) room.video = { list: [], index: -1, playing: false, position: 0, startedAt: 0 };
+    const v = room.video;
+
+    if (action === "add") {
+      if (now - player.lastVideoAt < VIDEO_MIN_MS) {
+        return fail(res, 429, "TOO_FAST", "慢一点，刚加过一个视频");
+      }
+      if (v.list.length >= MAX_VIDEO_ITEMS) {
+        return fail(res, 400, "LIST_FULL", "放映单满啦（最多 30 个视频）");
+      }
+      const ids = await normalizeVideoInput(body.url);
+      if (!ids) return fail(res, 400, "BAD_VIDEO", "请贴 B 站视频链接（bilibili.com/video/BV… 或 b23.tv 短链）");
+      player.lastVideoAt = now;
+      const meta = await fetchBilibiliMeta(ids);
+      if (rooms.get(room.id) !== room) return fail(res, 410, "GONE", "这间小屋已经熄灯啦");
+      const title = cleanText(body.title, 80)
+        || (meta && meta.title)
+        || (ids.bvid ? `B 站视频 ${ids.bvid}` : `B 站视频 av${ids.aid}`);
+      const track = {
+        id: nextTrackId++,
+        bvid: ids.bvid, aid: ids.aid, page: ids.page,
+        title,
+        duration: meta ? meta.duration : 0,
+        by: player.name,
+        byPid: player.id,
+      };
+      v.list.push(track);
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, id: track.id, video: publicVideo(v, now) });
+    }
+
+    if (action === "play") {
+      if (!v.list.length) return fail(res, 400, "EMPTY_LIST", "放映单还是空的，先加一个 B 站视频");
+      if (body.id !== undefined) {
+        const i = v.list.findIndex((t) => t.id === Number(body.id));
+        if (i < 0) return fail(res, 404, "NO_VIDEO", "这个视频已经不在放映单里了");
+        v.index = i;
+        v.playing = true;
+        v.position = 0;
+        v.startedAt = now;
+      } else if (v.index < 0) {
+        v.index = 0;
+        v.playing = true;
+        v.position = 0;
+        v.startedAt = now;
+      } else if (!v.playing) {
+        v.playing = true;
+        v.startedAt = now;
+      } else {
+        return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+      }
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    if (action === "pause") {
+      if (v.playing) {
+        v.position = videoPosition(v, now);
+        v.playing = false;
+        v.startedAt = 0;
+        broadcastVideo(room);
+      }
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    if (action === "next" || action === "prev") {
+      if (!v.list.length) return fail(res, 400, "EMPTY_LIST", "放映单还是空的");
+      const current = currentVideo(v);
+      // Several tabs can notice the end at once; only the first one moves on.
+      if (body.from !== undefined && current && Number(body.from) !== current.id) {
+        return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+      }
+      const delta = action === "next" ? 1 : -1;
+      v.index = v.index < 0
+        ? (delta > 0 ? 0 : v.list.length - 1)
+        : ((v.index + delta) % v.list.length + v.list.length) % v.list.length;
+      v.playing = true;
+      v.position = 0;
+      v.startedAt = now;
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    if (action === "remove") {
+      const i = v.list.findIndex((t) => t.id === Number(body.id));
+      if (i < 0) return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+      v.list.splice(i, 1);
+      if (!v.list.length) {
+        v.index = -1;
+        v.playing = false;
+        v.position = 0;
+        v.startedAt = 0;
+      } else if (i < v.index) {
+        v.index -= 1;
+      } else if (i === v.index) {
+        if (v.index >= v.list.length) v.index = 0;
+        v.position = 0;
+        if (v.playing) v.startedAt = now;
+      }
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    if (action === "seek") {
+      const track = currentVideo(v);
+      if (!track) return fail(res, 404, "NO_VIDEO", "现在还没有视频在放");
+      const pos = Number(body.position);
+      if (!Number.isFinite(pos) || pos < 0) return fail(res, 400, "BAD_POSITION", "进度不对");
+      const max = track.duration > 0 ? track.duration : 24 * 3600;
+      v.position = Math.min(pos, max);
+      v.startedAt = now;
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    if (action === "clear") {
+      v.list = [];
+      v.index = -1;
+      v.playing = false;
+      v.position = 0;
+      v.startedAt = 0;
+      broadcastVideo(room);
+      return sendJson(res, 200, { ok: true, video: publicVideo(v, now) });
+    }
+
+    return fail(res, 400, "BAD_ACTION", "不支持的电视操作");
+  }
   if (type === "leave") {
     removePlayer(room, player.id, "leave");
     return sendJson(res, 200, { ok: true, ...globalStats() });
@@ -1241,6 +1532,7 @@ function saveLiveState() {
       messages: room.messages,
       interactions: room.interactions || {},
       music: room.music || null,
+      video: room.video || null,
       players: [...room.players.values()].map((p) => ({
         id: p.id, cid: p.cid || "", token: p.token, name: p.name, avatar: p.avatar,
         spot: p.spot, username: p.username || null, userId: p.userId || null,
@@ -1273,6 +1565,7 @@ function buildRoomShell(meta, fallbackNow = Date.now()) {
     messages: Array.isArray(meta.messages) ? meta.messages : [],
     interactions: meta.interactions && typeof meta.interactions === "object" ? meta.interactions : {},
     music: meta.music && Array.isArray(meta.music.list) ? meta.music : null,
+    video: meta.video && Array.isArray(meta.video.list) ? meta.video : null,
   };
 }
 
@@ -1293,7 +1586,7 @@ function buildRestoredPlayer(room, saved, token) {
     focusing: !!saved.focusing, focusSince: saved.focusSince || 0, focusUntil: 0,
     joinedAt: saved.joinedAt || now, lastSeenAt: now, graceMs: RESTORE_GRACE_MS,
     lastChatAt: 0, connected: false, res: null,
-    presence: saved.presence || null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
+    presence: saved.presence || null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0, lastVideoAt: 0,
     pendingTimer: null, disconnectTimer: null, focusTimer: null,
   };
   if (player.focusing) {

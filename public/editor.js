@@ -153,7 +153,7 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     draft={pieces:savedPlan(theme),decor:savedDecor(theme)};
     history=[];
     items=catalog(theme,files);
-    picker.replaceChildren(new Option('＋ 添加家具',''),...items.filter(i=>!['bookshelf2','cushion2','recordPlayer'].includes(i.id)).map(i=>new Option(i.label,i.id)));
+    picker.replaceChildren(new Option('＋ 添加家具',''),...items.filter(i=>!['bookshelf2','cushion2','recordPlayer','tv'].includes(i.id)).map(i=>new Option(i.label,i.id)));
     document.body.classList.add('editing');
     el('editor').hidden=false;
     el('palettes').hidden=true;

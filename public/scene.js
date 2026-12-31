@@ -11,6 +11,7 @@ import * as THREE from './vendor/three.module.js';
 import { createPaperAnimals } from './paperAnimals.js';
 import { createPeerCats } from './peers.js';
 import { setupMusic } from './music.js';
+import { setupVideo } from './tv.js';
 import { setupEditor, loadModels, layout, savedDecor } from './editor.js';
 import { buildFurniture } from './furniture.js';
 
@@ -438,7 +439,7 @@ let animals = null;
 let peers = null;
 let furniture = null;
 let effects = null;
-let studyApi = null, roomState = null, selfId = null, musicCtl = null;
+let studyApi = null, roomState = null, selfId = null, musicCtl = null, videoCtl = null;
 
 const orbit = {
   theta: rad(38), phi: rad(58), zoom: 1.0,
@@ -1213,6 +1214,55 @@ function syncRoomMusic(music) {
   dirty = true;
 }
 
+function syncRoomVideo(video) {
+  videoCtl?.apply(video);
+  dirty = true;
+}
+
+function toggleVideoByTv() {
+  if (!videoCtl || !studyApi) return;
+  const st = videoCtl.state;
+  if (!st.listLength) {
+    showHint('放映单还是空的，先加个 B 站视频吧');
+    studyApi.openSheet('video');
+    return;
+  }
+  const done = (msg) => () => showHint(msg);
+  const fail = (e) => showHint((e && e.message) || '操作失败');
+  if (st.playing) studyApi.actVideo('pause', {}).then(done('已暂停')).catch(fail);
+  else studyApi.actVideo('play', {}).then(done('开始播放')).catch(fail);
+}
+
+const tvCorner = new THREE.Vector3();
+const tvCamPos = new THREE.Vector3();
+/* Project the TV screen's 3D quad into viewport pixels for the DOM overlay. */
+function updateTvScreen() {
+  if (!videoCtl || !furniture) return;
+  const corners = furniture.getScreenCorners?.('tv');
+  if (!corners) { videoCtl.placeScreen(null, false); return; }
+  const [c0, c1, c2, c3] = corners;
+  // normal = (BL - TL) x (TR - TL); only show the overlay from the front
+  const ax = c3.x - c0.x, ay = c3.y - c0.y, az = c3.z - c0.z;
+  const bx = c1.x - c0.x, by = c1.y - c0.y, bz = c1.z - c0.z;
+  const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+  camera.getWorldPosition(tvCamPos);
+  const facing = nx * (tvCamPos.x - (c0.x + c2.x) / 2)
+    + ny * (tvCamPos.y - (c0.y + c2.y) / 2)
+    + nz * (tvCamPos.z - (c0.z + c2.z) / 2);
+  if (facing <= 0.02) { videoCtl.placeScreen(null, false); return; }
+  const rect = canvas.getBoundingClientRect();
+  const pts = [];
+  for (const c of corners) {
+    tvCorner.copy(c).project(camera);
+    if (tvCorner.z < -1 || tvCorner.z > 1) { videoCtl.placeScreen(null, false); return; }
+    pts.push({
+      x: rect.left + ((tvCorner.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - tvCorner.y) / 2) * rect.height,
+    });
+  }
+  videoCtl.placeScreen(pts, true);
+}
+
 function toggleMusicByPlayer() {
   if (!musicCtl || !studyApi) return;
   const st = musicCtl.state;
@@ -1534,6 +1584,11 @@ function handleTapAt(cx,cy) {
     else setTimeout(()=>{ if(lastTap===tap) studyApi?.openSheet('music'); }, 280);
     return;
   }
+  if(type==='tv') {
+    if(double) toggleVideoByTv();
+    else setTimeout(()=>{ if(lastTap===tap) studyApi?.openSheet('video'); }, 280);
+    return;
+  }
   if(furniture.getSurface(id)) {
     if(!double) schedule({type:'seat',id});
     return;
@@ -1796,9 +1851,11 @@ function init() {
       peers?.sync(room?.players || [], selfId);
       if (room?.interactions) applySharedInteractions(room.interactions);
       syncRoomMusic(room?.music ?? null);
+      syncRoomVideo(room?.video ?? null);
       tryRestoreSelf();
     },
     onMusic(music) { syncRoomMusic(music); },
+    onVideo(video) { syncRoomVideo(video); },
     onChat(m) { peers?.showBubble(m.pid, m.text, m.pid === selfId); },
     onPresence(pid, presence) { if (peers?.updatePresence(pid, presence)) dirty = true; },
     onInteract(evt) { applyInteract(evt); },
@@ -1816,6 +1873,10 @@ function init() {
     act: (action, data) => studyApi.actMusic(action, data),
   });
   musicCtl.apply(roomState?.music ?? null);
+  videoCtl = setupVideo({
+    act: (action, data) => studyApi.actVideo(action, data),
+  });
+  videoCtl.apply(roomState?.video ?? null);
 
   let lastPresence = null, lastPresenceAt = 0;
   function reportSelf(now) {
@@ -1901,6 +1962,7 @@ function init() {
       ghost?.update();
       outline?.update();
       renderer.render(scene, camera);
+      updateTvScreen();
       dirty = false;
     }
   });
@@ -1961,6 +2023,9 @@ window.__scene = {
   },
   getMusic() {
     return musicCtl ? musicCtl.state : null;
+  },
+  getVideo() {
+    return videoCtl ? videoCtl.state : null;
   },
   getEffects() {
     return effects ? effects.debug() : null;

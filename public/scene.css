@@ -130,7 +130,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   overflow-wrap: anywhere;
 }
 #study { left: 24px; }
-#social, #music { right: 24px; }
+#social, #music, #video { right: 24px; }
 .sheet h2 { font-size: 16px; margin: 0; }
 .sheet button, .primary {
   background: #efe9da; padding: 8px 12px; border-radius: 12px; font-weight: 600;
@@ -177,7 +177,7 @@ button.primary, .choices button[aria-pressed=true] { background: var(--green); c
   #clock { padding: 0 4px; }
   #clock svg { display: none; }
   #start { padding: 11px 10px; min-width: 72px; }
-  #study, #social, #music { left: 50%; right: auto; transform: translateX(-50%); padding: 12px 14px 16px; }
+  #study, #social, #music, #video { left: 50%; right: auto; transform: translateX(-50%); padding: 12px 14px 16px; }
   .sheet input, .sheet select { font-size: 16px; }
   .palettes { bottom: max(62px, calc(env(safe-area-inset-bottom) + 50px)); }
 }
@@ -430,3 +430,87 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 #auth-feedback:not(:empty) { margin-top: 6px; font-size: 13px; color: var(--green); }
 #auth-feedback.err { color: #973d2a; }
 #nickname[readonly] { background: #f3eee0; color: var(--green); font-weight: 600; }
+
+/* Room TV: panel + DOM screen overlay projected onto the 3D television */
+#tv-screen {
+  position: fixed; left: 0; top: 0; width: 960px; height: 540px;
+  transform-origin: 0 0; z-index: 4; overflow: hidden;
+  background: #101c24; border-radius: 4px;
+  box-shadow: 0 0 0 2px #2a201b;
+  pointer-events: none; user-select: none;
+}
+#tv-screen[hidden] { display: none; }
+#tv-screen iframe {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+  display: block; background: #000; pointer-events: none;
+}
+#tv-screen iframe[hidden] { display: none; }
+.tv-state {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #f3dca6;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .05) 0 1px, transparent 1px 4px),
+    radial-gradient(circle at 50% 45%, #243c49, #101c24 74%);
+}
+.tv-state[hidden] { display: none; }
+.tv-state svg { width: 24%; height: auto; shape-rendering: crispEdges; opacity: .92; }
+.tv-dots { display: flex; gap: 14px; }
+.tv-dots i { width: 18px; height: 18px; background: #f3dca6; opacity: .35; animation: tv-dot 1s steps(2) infinite; }
+.tv-dots i:nth-child(2) { animation-delay: .2s; }
+.tv-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes tv-dot { 50% { opacity: 1; } }
+#tv-screen.expanded {
+  left: 50% !important; top: 50% !important;
+  width: min(88vw, 1040px) !important; height: auto !important; aspect-ratio: 16 / 9;
+  transform: translate(-50%, -50%) !important; z-index: 40; pointer-events: auto;
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px #2a201b, 0 30px 90px rgba(0, 0, 0, .6), 0 0 0 100vmax rgba(20, 16, 14, .55);
+}
+#tv-screen.expanded iframe { pointer-events: auto; }
+#tv-exit {
+  position: absolute; right: 10px; top: 10px; z-index: 2; width: 38px; height: 38px;
+  border-radius: 12px; background: #fffaf0e8; color: #5b463e; font-size: 22px; line-height: 1;
+  pointer-events: auto; display: inline-flex; align-items: center; justify-content: center;
+}
+#tv-exit[hidden] { display: none; }
+#video-deck { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+#video-badge {
+  flex: none; width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center;
+  color: #f3dca6; background: linear-gradient(160deg, #2a4654, #14232c);
+  box-shadow: inset 0 0 0 3px #3b5968, 0 2px 6px rgba(40, 30, 30, .28);
+}
+#video-badge svg { width: 30px; height: 22px; shape-rendering: crispEdges; }
+#video-now { min-width: 0; flex: 1; }
+#video-now strong { display: block; font-size: 15px; color: var(--green); overflow-wrap: anywhere; }
+#video-now-by { display: block; min-height: 16px; margin-top: 2px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#video-now-by.warn { color: #a66a1f; }
+#video-progress { margin-top: 12px; }
+#video-progress input[type=range] {
+  flex: 1; width: 100%; height: 18px; margin: 0; padding: 0; border: 0; background: transparent;
+  accent-color: var(--green); cursor: pointer;
+}
+#video-progress input[type=range]:disabled { cursor: default; opacity: .55; }
+#video-expand[aria-pressed=true] { background: #e2eddf; box-shadow: inset 0 0 0 1px #b7d3b0; }
+#video-list {
+  list-style: none; margin: 8px 0 0; padding: 0; max-height: 26dvh;
+  overflow: auto; scrollbar-width: thin;
+}
+#video-list:empty::after {
+  content: "放映单还是空的，在下面贴一个 B 站视频链接吧。";
+  display: block; padding: 6px 0; color: var(--muted); font-size: 13px;
+}
+#video-list li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px dashed #d7cbb8; }
+#video-list li:first-child { border-top: 0; }
+#video-list .music-pick {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px;
+  padding: 4px 6px; border-radius: 10px; text-align: left; background: transparent;
+}
+#video-list .music-pick b { font-weight: 600; overflow-wrap: anywhere; }
+#video-list .music-pick small { color: var(--muted); font-size: 11px; white-space: nowrap; }
+#video-list li.on .music-pick { background: #e2eddf; color: var(--green); }
+#video-list li.on .music-pick b::after { content: " ▶"; font-size: 10px; }
+#video-list .music-del { padding: 2px 8px; border-radius: 8px; background: #efe9da; color: var(--muted); font-size: 14px; line-height: 1.3; }
+#video-form { margin-top: 10px; }
+#video-form label { display: block; margin: 10px 0 0; }
+#video-form input { display: block; width: 100%; margin-top: 5px; }
+#video-feedback:not(:empty) { margin-top: 8px; color: #973d2a; font-size: 13px; }
