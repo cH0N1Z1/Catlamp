@@ -54,10 +54,36 @@ const DATA_DIR = process.env.CATLAMP_DATA || path.join(ROOT, "data");
 const USERS_FILE = path.join(DATA_DIR, "users.json");
 const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const STATE_FILE = path.join(DATA_DIR, "live-state.json");
-const STATE_FRESH_MS = 2 * 60 * 1000;
-const RESTORE_GRACE_MS = 20000;
+const STATE_FRESH_MS = 30 * 60 * 1000;
+const RESTORE_GRACE_MS = 30000;
+const SNAPSHOT_INTERVAL_MS = 4000;
+const GHOST_TTL_MS = 30 * 60 * 1000;
+const GHOST_MAX = 400;
 const ADMIN_TOKEN = process.env.CATLAMP_ADMIN_TOKEN || "";
 let gracefulShutdown = null;
+
+function computeAssetVersion() {
+  const hash = crypto.createHash("sha1");
+  const walk = (dir, base) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".") || entry.name === "music") continue;
+      const rel = base ? `${base}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full, rel); continue; }
+      if (!entry.isFile()) continue;
+      try {
+        const st = fs.statSync(full);
+        hash.update(`${rel}:${st.size}:${Math.round(st.mtimeMs)}\n`);
+      } catch (_) { /* skip unreadable */ }
+    }
+  };
+  walk(PUBLIC_DIR, "");
+  return hash.digest("hex").slice(0, 12);
+}
+// Changes whenever anything under public/ changes on disk at (re)boot.
+const ASSET_VERSION = computeAssetVersion();
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const AUTH_WINDOW_MS = 60 * 1000;
 const AUTH_MAX_ATTEMPTS = 20;
@@ -119,6 +145,9 @@ const BAD_PATTERNS = [
 
 /** rooms: Map<roomId, Room> */
 const rooms = new Map();
+/** ghosts: Map<`${roomId}:${pid}`, { token, player, room, until }> — lets a returning
+ *  visitor reclaim the same room, seat and cat spot for GHOST_TTL_MS after leaving. */
+const ghosts = new Map();
 let nextMessageId = 1;
 let nextTrackId = 1;
 
@@ -449,11 +478,37 @@ function deleteRoomIfEmpty(room) {
   return true;
 }
 
-function removePlayer(room, pid) {
+function rememberGhost(room, player) {
+  const key = `${room.id}:${player.id}`;
+  ghosts.set(key, {
+    until: Date.now() + GHOST_TTL_MS,
+    token: player.token,
+    player: {
+      id: player.id, cid: player.cid || "", name: player.name, avatar: player.avatar,
+      spot: player.spot, username: player.username || null, userId: player.userId || null,
+      covered: !!player.covered, focusing: !!player.focusing, focusSince: player.focusSince || 0,
+      focusUntil: player.focusUntil || 0, joinedAt: player.joinedAt, presence: player.presence || null,
+    },
+    room: {
+      id: room.id, name: room.name, theme: room.theme, tags: room.tags,
+      plan: room.plan || null, decor: room.decor || null, custom: !!room.custom,
+      createdBy: room.createdBy || null, createdAt: room.createdAt, capacity: room.capacity,
+      messages: room.messages.slice(), interactions: { ...room.interactions },
+      music: room.music || null,
+    },
+  });
+  while (ghosts.size > GHOST_MAX) ghosts.delete(ghosts.keys().next().value);
+}
+
+function removePlayer(room, pid, reason = "left") {
   const p = room.players.get(pid);
   if (!p) return false;
+  // Keep a short-lived ghost so the owner can silently come back (refresh, update,
+  // network drop) into the same seat and cat position. Explicit leave / replacement
+  // by another tab should not be resurrected.
+  if (reason !== "leave" && reason !== "replaced") rememberGhost(room, p);
   if (p.res) {
-    sseWrite(p.res, "bye", { reason: "left" });
+    sseWrite(p.res, "bye", { reason: reason === "leave" ? "left" : "kicked" });
     try { p.res.end(); } catch (_) { /* noop */ }
   }
   room.players.delete(pid);
@@ -468,7 +523,7 @@ function removeByCid(cid) {
   if (!cid) return;
   for (const room of [...rooms.values()]) {
     for (const p of [...room.players.values()]) {
-      if (p.cid === cid) removePlayer(room, p.id);
+      if (p.cid === cid) removePlayer(room, p.id, "replaced");
     }
   }
 }
@@ -611,6 +666,12 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && pathname === "/api/enter") {
     return handleEnter(req, res);
   }
+  if (req.method === "POST" && pathname === "/api/resume") {
+    return handleResume(req, res);
+  }
+  if (req.method === "GET" && pathname === "/api/version") {
+    return sendJson(res, 200, { ok: true, version: ASSET_VERSION });
+  }
   if (req.method === "POST" && pathname === "/api/act") {
     return handleAction(req, res);
   }
@@ -673,6 +734,7 @@ function openStream(req, res, params) {
     room: roomSnapshot(room),
     you: pid,
     messages: room.messages,
+    version: ASSET_VERSION,
     ...globalStats(),
   });
   broadcastRoom(room);
@@ -689,7 +751,7 @@ function openStream(req, res, params) {
     if (!room.players.has(pid)) return;
     player.disconnectTimer = setTimeout(() => {
       if (room.players.get(pid) === player && !player.connected) {
-        removePlayer(room, pid);
+        removePlayer(room, pid, "disconnect");
       }
     }, DISCONNECT_GRACE_MS);
   });
@@ -824,11 +886,56 @@ async function handleEnter(req, res) {
   };
   room.players.set(pid, player);
   player.pendingTimer = setTimeout(() => {
-    if (!player.connected && room.players.get(pid) === player) removePlayer(room, pid);
+    if (!player.connected && room.players.get(pid) === player) removePlayer(room, pid, "timeout");
   }, PENDING_GRACE_MS);
 
   broadcastRoom(room);
   return sendJson(res, 200, { ok: true, pid, token, roomId: room.id, spot: spotId });
+}
+
+/**
+ * Silent re-entry: a tab that was refreshed, auto-reloaded after an update, or
+ * lost its stream can reclaim its old seat, cat presence and room state with the
+ * token it saved locally. Works while the player still sits in the room, and for
+ * GHOST_TTL_MS afterwards even if the room was already disbanded when empty.
+ */
+async function handleResume(req, res) {
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return fail(res, e.status || 400, "BAD_REQUEST", "请求格式不对"); }
+  const roomId = String(body.roomId || "");
+  const pid = String(body.pid || "");
+  const token = typeof body.token === "string" ? body.token : "";
+  if (!roomId || !pid || !token) return fail(res, 400, "BAD_REQUEST", "缺少身份信息");
+  const now = Date.now();
+  let room = rooms.get(roomId);
+  const existing = room && room.players.get(pid);
+  if (existing) {
+    if (existing.token !== token) return fail(res, 403, "BAD_TOKEN", "身份对不上");
+    return sendJson(res, 200, { ok: true, roomId: room.id, resumed: true });
+  }
+  const key = `${roomId}:${pid}`;
+  const ghost = ghosts.get(key);
+  if (!ghost || ghost.until <= now) {
+    if (ghost) ghosts.delete(key);
+    return fail(res, 404, "GONE", "这间小屋已经熄灯啦，重新选一间吧");
+  }
+  if (ghost.token !== token) return fail(res, 404, "GONE", "这间小屋已经熄灯啦，重新选一间吧");
+  if (!room) {
+    if (rooms.size >= MAX_ROOMS) return fail(res, 503, "TOO_MANY_ROOMS", "小屋开得太多啦，等一间散场再开吧");
+    room = buildRoomShell(ghost.room, now);
+    if (!room) { ghosts.delete(key); return fail(res, 404, "GONE", "这间小屋已经熄灯啦"); }
+    rooms.set(room.id, room);
+  }
+  if (room.players.size >= room.capacity) return fail(res, 409, "FULL", "这间小屋坐满啦，换一间试试");
+  const restored = buildRestoredPlayer(room, ghost.player, token);
+  if (!restored) {
+    if (!room.players.size) rooms.delete(room.id);
+    return fail(res, 409, "FULL", "这间小屋坐满啦");
+  }
+  ghosts.delete(key);
+  room.players.set(restored.id, restored);
+  broadcastRoom(room);
+  return sendJson(res, 200, { ok: true, roomId: room.id, resumed: true });
 }
 
 async function handleAction(req, res) {
@@ -1063,7 +1170,7 @@ async function handleAction(req, res) {
     return fail(res, 400, "BAD_ACTION", "不支持的音乐操作");
   }
   if (type === "leave") {
-    removePlayer(room, player.id);
+    removePlayer(room, player.id, "leave");
     return sendJson(res, 200, { ok: true, ...globalStats() });
   }
   return fail(res, 400, "BAD_ACTION", "不支持的操作");
@@ -1095,15 +1202,25 @@ const server = http.createServer((req, res) => {
 // Sweep players who never managed to connect or whose tab vanished.
 const sweeper = setInterval(() => {
   const now = Date.now();
+  for (const [key, ghost] of ghosts) {
+    if (ghost.until <= now) ghosts.delete(key);
+  }
   for (const room of [...rooms.values()]) {
     for (const p of [...room.players.values()]) {
       if (!p.connected && !p.pendingTimer && now - p.lastSeenAt > (p.graceMs || DISCONNECT_GRACE_MS)) {
-        removePlayer(room, p.id);
+        removePlayer(room, p.id, "timeout");
       }
     }
   }
 }, 5000);
 sweeper.unref();
+
+// Periodic snapshot: survives crashes / hard kills without waiting for SIGTERM.
+const snapshotTimer = setInterval(() => {
+  if (!rooms.size) return;
+  try { saveLiveState(); } catch (_) { /* disk hiccup; next tick retries */ }
+}, SNAPSHOT_INTERVAL_MS);
+snapshotTimer.unref();
 
 /* ------------------------------------------------------------------ */
 /*  live state snapshot: a quick restart keeps everyone in the room    */
@@ -1138,6 +1255,66 @@ function saveLiveState() {
   fs.renameSync(tmp, STATE_FILE);
 }
 
+function buildRoomShell(meta, fallbackNow = Date.now()) {
+  if (!meta || !meta.id || !THEME_IDS.includes(meta.theme)) return null;
+  return {
+    id: String(meta.id),
+    name: cleanText(meta.name, MAX_ROOM_NAME_LEN) || randomName(THEMES[meta.theme].label),
+    theme: meta.theme,
+    tags: Array.isArray(meta.tags) ? meta.tags : [],
+    plan: meta.plan || null,
+    decor: meta.decor || null,
+    spots: spotsForTheme(meta.theme),
+    capacity: Number.isFinite(meta.capacity) ? meta.capacity : CAPACITY,
+    custom: !!meta.custom,
+    createdBy: meta.createdBy || null,
+    createdAt: meta.createdAt || fallbackNow,
+    players: new Map(),
+    messages: Array.isArray(meta.messages) ? meta.messages : [],
+    interactions: meta.interactions && typeof meta.interactions === "object" ? meta.interactions : {},
+    music: meta.music && Array.isArray(meta.music.list) ? meta.music : null,
+  };
+}
+
+/** Rebuild a player from a snapshot/ghost record; re-arms the focus deadline. */
+function buildRestoredPlayer(room, saved, token) {
+  const now = Date.now();
+  const spotValid = room.spots.some((s) => s.id === saved.spot);
+  const spotTaken = [...room.players.values()].some((p) => p.spot === saved.spot);
+  const spotId = spotValid && !spotTaken ? saved.spot : pickFreeSpot(room);
+  const spot = room.spots.find((s) => s.id === spotId);
+  if (!spot) return null;
+  const player = {
+    id: String(saved.id), cid: String(saved.cid || ""), token: String(token),
+    name: String(saved.name),
+    avatar: Object.prototype.hasOwnProperty.call(AVATARS, saved.avatar) ? saved.avatar : "cat",
+    spot: spotId, username: saved.username || null, userId: saved.userId || null,
+    covered: !!(spot.kind === "box"),
+    focusing: !!saved.focusing, focusSince: saved.focusSince || 0, focusUntil: 0,
+    joinedAt: saved.joinedAt || now, lastSeenAt: now, graceMs: RESTORE_GRACE_MS,
+    lastChatAt: 0, connected: false, res: null,
+    presence: saved.presence || null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
+    pendingTimer: null, disconnectTimer: null, focusTimer: null,
+  };
+  if (player.focusing) {
+    const until = Number(saved.focusUntil) || 0;
+    if (until > now) {
+      player.focusUntil = until;
+      player.focusTimer = setTimeout(() => {
+        player.focusing = false;
+        player.focusSince = 0;
+        player.focusUntil = 0;
+        player.focusTimer = null;
+        broadcastRoom(room);
+      }, until - now);
+    } else {
+      player.focusing = false;
+      player.focusSince = 0;
+    }
+  }
+  return player;
+}
+
 function restoreLiveState() {
   let raw;
   try {
@@ -1150,56 +1327,13 @@ function restoreLiveState() {
   if (!Number.isFinite(raw.savedAt) || Date.now() - raw.savedAt > STATE_FRESH_MS) return false;
   const now = Date.now();
   for (const item of raw.rooms) {
-    if (!item || !item.id || !THEME_IDS.includes(item.theme) || rooms.has(item.id)) continue;
-    const room = {
-      id: String(item.id),
-      name: cleanText(item.name, MAX_ROOM_NAME_LEN) || randomName(THEMES[item.theme].label),
-      theme: item.theme,
-      tags: Array.isArray(item.tags) ? item.tags : [],
-      plan: item.plan || null,
-      decor: item.decor || null,
-      spots: spotsForTheme(item.theme),
-      capacity: Number.isFinite(item.capacity) ? item.capacity : CAPACITY,
-      custom: !!item.custom,
-      createdBy: item.createdBy || null,
-      createdAt: item.createdAt || now,
-      players: new Map(),
-      messages: Array.isArray(item.messages) ? item.messages : [],
-      interactions: item.interactions && typeof item.interactions === "object" ? item.interactions : {},
-      music: item.music && Array.isArray(item.music.list) ? item.music : null,
-    };
+    if (!item || !item.id || rooms.has(item.id)) continue;
+    const room = buildRoomShell(item, now);
+    if (!room) continue;
     for (const saved of Array.isArray(item.players) ? item.players : []) {
       if (!saved || !saved.id || !saved.token || !saved.name) continue;
-      const player = {
-        id: String(saved.id), cid: String(saved.cid || ""), token: String(saved.token),
-        name: String(saved.name),
-        avatar: Object.prototype.hasOwnProperty.call(AVATARS, saved.avatar) ? saved.avatar : "cat",
-        spot: room.spots.some((s) => s.id === saved.spot) ? saved.spot : (room.spots[0] ? room.spots[0].id : "floor_left"),
-        username: saved.username || null, userId: saved.userId || null,
-        covered: !!saved.covered, focusing: !!saved.focusing,
-        focusSince: saved.focusSince || 0, focusUntil: 0,
-        joinedAt: saved.joinedAt || now, lastSeenAt: now, graceMs: RESTORE_GRACE_MS,
-        lastChatAt: 0, connected: false, res: null,
-        presence: saved.presence || null, lastPresenceAt: 0, lastInteractAt: 0, lastMusicAt: 0,
-        pendingTimer: null, disconnectTimer: null, focusTimer: null,
-      };
-      if (player.focusing) {
-        const until = Number(saved.focusUntil) || 0;
-        if (until > now) {
-          player.focusUntil = until;
-          player.focusTimer = setTimeout(() => {
-            player.focusing = false;
-            player.focusSince = 0;
-            player.focusUntil = 0;
-            player.focusTimer = null;
-            broadcastRoom(room);
-          }, until - now);
-        } else {
-          player.focusing = false;
-          player.focusSince = 0;
-        }
-      }
-      room.players.set(player.id, player);
+      const player = buildRestoredPlayer(room, saved, saved.token);
+      if (player) room.players.set(player.id, player);
     }
     if (room.players.size) rooms.set(room.id, room);
   }

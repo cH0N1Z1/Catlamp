@@ -1451,14 +1451,37 @@ function init() {
       return '';
     },
   });
+  let selfRestoreDone = false, selfRestoreUntil = 0;
+  // Coming back after a reload / hot update: the server kept our last reported
+  // presence, so put our cat back where it was standing (or sitting).
+  function tryRestoreSelf() {
+    if (selfRestoreDone || !selfId || !roomState || !animals || !navigation || !furniture) return;
+    if (performance.now() > selfRestoreUntil) { selfRestoreDone = true; return; }
+    const me = roomState.players?.find((p) => p.id === selfId);
+    const pr = me && me.presence;
+    if (!pr) return;
+    selfRestoreDone = true;
+    const surface = pr.seat ? furniture.getSurface(pr.seat) : null;
+    if (surface) {
+      perched.set('cat', pr.seat);
+      animals.place('cat', surface.x, surface.z, { y: surface.y, visible: true, frozen: false, seat: surface.type, facing: !!pr.facingLeft });
+    } else {
+      const ground = navigation.nearest({ x: pr.x, z: pr.z }) || { x: pr.x, z: pr.z };
+      animals.place('cat', ground.x, ground.z, { y: pr.y, visible: true, frozen: false, facing: !!pr.facingLeft });
+    }
+    dirty = true;
+  }
+  setInterval(tryRestoreSelf, 150);
+
   studyApi = setupStudy({
     themes: THEMES, getTheme: () => activeTheme, hint: showHint,
-    onSelf(pid) { selfId = pid; },
+    onSelf(pid) { selfId = pid; selfRestoreDone = false; selfRestoreUntil = performance.now() + 5000; },
     onRoom(room) {
       roomState = room;
       peers?.sync(room?.players || [], selfId);
       if (room?.interactions) applySharedInteractions(room.interactions);
       syncRoomMusic(room?.music ?? null);
+      tryRestoreSelf();
     },
     onMusic(music) { syncRoomMusic(music); },
     onChat(m) { peers?.showBubble(m.pid, m.text, m.pid === selfId); },

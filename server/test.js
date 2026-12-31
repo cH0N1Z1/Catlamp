@@ -399,6 +399,56 @@ async function run() {
   await sleep(100);
 }
 
+async function resumeFlow() {
+  /* silent re-entry: after a tab vanishes (update / network drop) the old token can
+     reclaim the same room, seat, cat presence, chat history and queue from a ghost. */
+  for (const s of openStreams.splice(0)) s.abort();
+  await sleep(120);
+  const a = await enter("create", { name: "回归甲", theme: "morning", roomName: "回归小屋", tags: ["回归"] });
+  const b = await enter("room", { name: "回归乙", roomId: a.roomId });
+  const sA = await connect(a, "resume-A");
+  const sB = await connect(b, "resume-B");
+  await act(a, "presence", { presence: { x: 1.25, y: 0, z: -0.5, facingLeft: true, pose: "sit", seat: "", covered: false, rest: false, focusLeft: 0 } });
+  await sleep(100);
+  await act(a, "chat", { text: "回来还能看到这句吗" });
+  await sB.waitFor((e) => e.event === "chat" && e.data.text === "回来还能看到这句吗", "resume chat");
+  const added = await act(a, "music", { action: "add", url: "https://example.com/back.mp3", title: "回位之歌" });
+  await act(a, "music", { action: "play", id: added.data.id });
+  await sB.waitFor((e) => e.event === "music" && e.data.music?.playing === true, "resume music");
+
+  // explicit leave is final: no ghost, resume must fail
+  const leaveB = await act(b, "leave");
+  must(leaveB.status === 200, "resume: B leaves");
+  const resumeLeft = await post("/api/resume", { roomId: b.roomId, pid: b.pid, token: b.token });
+  must(resumeLeft.status === 404 && resumeLeft.data.error === "GONE", "explicit leave cannot be resumed");
+
+  // A's tab disappears; after the disconnect grace the player is removed and the room is disbanded
+  sA.abort();
+  await sleep(8700);
+  const lobbyGone = await getJson("/api/lobby");
+  must(!lobbyGone.data.rooms.some((r) => r.id === a.roomId), "abandoned custom room disbanded");
+
+  const badToken = await post("/api/resume", { roomId: a.roomId, pid: a.pid, token: "not-the-token" });
+  must(badToken.status === 404, "resume rejects wrong token");
+  const back = await post("/api/resume", { roomId: a.roomId, pid: a.pid, token: a.token });
+  must(back.status === 200 && back.data.resumed === true, `resume revives room, got ${back.status} ${JSON.stringify(back.data)}`);
+  const lobbyBack = await getJson("/api/lobby");
+  must(lobbyBack.data.rooms.some((r) => r.id === a.roomId && r.name === "回归小屋"), "revived room visible in lobby again");
+
+  const sA2 = await connect(a, "resume-A2");
+  const st = sA2.state;
+  const me = st.room.players.find((p) => p.id === a.pid);
+  must(me && me.spot === a.spot, "resume keeps seat");
+  must(me.presence && me.presence.x === 1.25 && me.presence.z === -0.5, "resume keeps cat presence");
+  must(st.messages.some((m) => m.text === "回来还能看到这句吗"), "resume keeps chat history");
+  must(st.room.music && st.room.music.current?.title === "回位之歌" && st.room.music.playing === true, "resume keeps queue and playback");
+  must(st.room.tags.includes("回归"), "resume keeps custom room tags");
+  await act(a, "leave");
+  sA2.abort();
+  sB.abort();
+  console.log("PASS resume reclaims room, seat, presence, chat and music");
+}
+
 async function hotRestart(dataDir) {
   /* hot restart: SIGTERM snapshots live state, the next process restores it so
      reconnecting tabs stay in the same room (chat, music, seats, custom rooms). */
@@ -467,6 +517,7 @@ function spawnServer(dataDir) {
     spawnServer(dataDir);
     await waitServer();
     await run();
+    await resumeFlow();
     await hotRestart(dataDir);
     console.log("ALL PASS");
   } catch (err) {

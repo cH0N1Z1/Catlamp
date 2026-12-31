@@ -53,7 +53,7 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
   `);
   await waitUntil("document.querySelector('#members').innerText.includes('专注中') && __scene.getView().theme === 'rain'", "建房时同步专注和主题");
   check("自定义计时、建房与专注", await run("return $('start').textContent === '暂停专注'"));
-  const roomId = await evalJs("JSON.parse(sessionStorage.getItem('lamp.room')).roomId");
+  const roomId = await evalJs("JSON.parse(sessionStorage.getItem('lamp.session')).roomId");
   const secondPage = await (await fetch('http://127.0.0.1:' + PORT + '/json/new?about:blank', { method:'PUT' })).json();
   const peer = new CDP(secondPage.webSocketDebuggerUrl);
   await peer.connect();
@@ -198,10 +198,27 @@ module.exports = async function checkStudy({ evalJs, waitUntil, shot, check, CDP
     check("聊天和暂停状态双向同步", await other("return $('messages').innerText.includes('好呀') && $('count').innerText.includes('0/2')"));
     await run("$('start').click()");
     await waitUntil("document.getElementById('count').textContent.includes('1/2')", "恢复专注");
+    // Walk the cat somewhere, then reload: the tab should silently come back to the
+    // same room, keep messages/timer and put the cat back where it stood.
+    const beforeReload = await run(`
+      return (async () => {
+        const spots = [[0.6, 2.4], [-0.4, 2.6], [1.2, 0.9], [-1.0, 1.4], [0.2, 1.9]];
+        for (const [x, z] of spots) {
+          const ok = await __scene.moveAnimal('cat', x, z);
+          const s = __scene.getAnimals().states[0];
+          if (ok && Math.hypot(s.x - x, s.z - z) < 0.5) return { x: s.x, z: s.z };
+        }
+        const s = __scene.getAnimals().states[0];
+        return { x: s.x, z: s.z };
+      })();
+    `);
+    await sleep(500);
     const loadP = cdp.once('Page.loadEventFired');
     await cdp.send('Page.reload');
     await loadP;
     await waitUntil("document.getElementById('count').textContent.includes('1/2') && document.querySelectorAll('#messages p').length === 3", "刷新恢复计时与房间");
+    await waitUntil(`__scene.getAnimals() && Math.hypot(__scene.getAnimals().states[0].x - ${beforeReload.x}, __scene.getAnimals().states[0].z - ${beforeReload.z}) < 0.6`, "刷新后青柠猫回到原位");
+    check("静默回来：房间、消息和猫的位置都保留", await run("return document.getElementById('joined').hidden === false && document.getElementById('lobby').hidden === true && document.querySelectorAll('#messages p').length === 3"));
     // Advance just one tab's clock, leaving the server and peer on real time.
     await evalJs("window.realNow = Date.now; Date.now = () => realNow() + 61000");
     await waitUntil("document.getElementById('summary').textContent === '今日 1 分钟' && document.getElementById('count').textContent.includes('0/2')", "完成后同步记录");

@@ -21,9 +21,74 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
   let stream, credentials, room, busy = false;
   let syncChain = Promise.resolve();
   let pendingPresence = null, presenceTimer = 0, lastPresenceSent = 0, lastInteractSent = 0;
+  let reconnectNoticeTimer = 0;
   const feedback = message => { el('feedback').textContent = message; };
   const error = e => feedback(e instanceof TypeError ? '连接失败，请检查网络后重试。' : e.message);
   const act = (type, data = {}) => request('act', { ...credentials, type, ...data });
+
+  /* ---- silent hot update: reload once when the server has newer frontend assets ---- */
+  let loadedVersion = '';
+  let pendingReloadVersion = '';
+  fetch('/api/version', { cache: 'no-store' })
+    .then((r) => r.json())
+    .then((d) => { if (d && d.version) loadedVersion = d.version; })
+    .catch(() => {});
+  function reloadForVersion(serverVersion) {
+    if (!serverVersion || !loadedVersion || serverVersion === loadedVersion) return;
+    if (document.visibilityState !== 'visible') { pendingReloadVersion = serverVersion; return; }
+    let tried = '';
+    try { tried = sessionStorage.getItem('lamp.reloadedFor') || ''; } catch (_) { /* noop */ }
+    if (tried === serverVersion) return;
+    try { sessionStorage.setItem('lamp.reloadedFor', serverVersion); } catch (_) { /* noop */ }
+    location.reload();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && pendingReloadVersion) reloadForVersion(pendingReloadVersion);
+  });
+
+  /* ---- session persistence: refresh / closed tab / update can silently come back ---- */
+  const SESSION_KEY = 'lamp.session';
+  const CANDIDATE_KEY = 'lamp.session.last';
+  const readJson = (storage, key) => { try { return JSON.parse(storage.getItem(key) || 'null'); } catch (_) { return null; } };
+  function saveSession(session) {
+    const record = { pid: session.pid, token: session.token, roomId: session.roomId, ts: Date.now() };
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(record)); } catch (_) { /* noop */ }
+    try { localStorage.setItem(CANDIDATE_KEY, JSON.stringify(record)); } catch (_) { /* noop */ }
+  }
+  function clearSession() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (_) { /* noop */ }
+    try { localStorage.removeItem(CANDIDATE_KEY); } catch (_) { /* noop */ }
+  }
+  const resumeProbe = 'BroadcastChannel' in window ? new BroadcastChannel('catlamp-session') : null;
+  if (resumeProbe) resumeProbe.onmessage = (event) => {
+    const msg = event.data;
+    if (msg && msg.type === 'probe' && credentials && credentials.pid === msg.pid && credentials.roomId === msg.roomId) {
+      resumeProbe.postMessage({ type: 'claim', pid: credentials.pid, roomId: credentials.roomId });
+    }
+  };
+  async function tryResume(session) {
+    if (!session || !session.roomId || !session.pid || !session.token) return false;
+    try {
+      await request('resume', { roomId: session.roomId, pid: session.pid, token: session.token });
+      return true;
+    } catch (_) { return false; }
+  }
+  async function probeOtherTab(candidate) {
+    if (!resumeProbe) return true;
+    let claimed = false;
+    const onMsg = (event) => {
+      const msg = event.data;
+      if (msg && msg.type === 'claim' && msg.pid === candidate.pid && msg.roomId === candidate.roomId) claimed = true;
+    };
+    resumeProbe.addEventListener('message', onMsg);
+    try {
+      resumeProbe.postMessage({ type: 'probe', pid: candidate.pid, roomId: candidate.roomId });
+      await new Promise((r) => setTimeout(r, 120));
+    } finally {
+      resumeProbe.removeEventListener('message', onMsg);
+    }
+    return claimed;
+  }
   for (const t of themes) el('theme').add(new Option(t.name, t.id));
   try { el('nickname').value = localStorage.getItem('lamp.name') || ''; } catch {}
   const auth = createAuth({
@@ -194,13 +259,15 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     stream?.close();
     stream = credentials = room = null;
     clearTimeout(presenceTimer);
+    clearTimeout(reconnectNoticeTimer);
     presenceTimer = 0;
+    reconnectNoticeTimer = 0;
     pendingPresence = null;
     onSelf?.(null);
     onRoom?.(null);
     onMusic?.(null);
     el('cat-name').dataset.player='';
-    try { sessionStorage.removeItem('lamp.room'); } catch {}
+    clearSession();
     joinTheme(null);
     el('joined').hidden = true;
     el('lobby').hidden = false;
@@ -229,7 +296,9 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
     const on = (event, fn) => source.addEventListener(event, e => {
       if (stream === source) fn(JSON.parse(e.data));
     });
-    on('state', ({ room: next, messages }) => {
+    on('state', ({ room: next, messages, version }) => {
+      clearTimeout(reconnectNoticeTimer);
+      reconnectNoticeTimer = 0;
       feedback('');
       if (!room) joinTheme(next.theme,next.plan,next.decor);
       renderRoom(next);
@@ -237,22 +306,40 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
       el('messages').replaceChildren();
       if (!messages.length) el('messages').append(node('small', '还没有消息，和同房的伙伴打个招呼吧。'));
       messages.forEach(m => chat(m, true));
+      reloadForVersion(version);
     });
     on('room', data => renderRoom(data.room));
     on('chat', m => chat(m));
     on('presence', data => onPresence?.(data.pid, data.presence));
     on('interact', data => onInteract?.(data));
     on('music', data => onMusic?.(data.music));
-    on('bye', () => disconnect('已离开小屋，可重新加入。'));
+    on('bye', async () => {
+      if (stream !== source) return;
+      const mine = credentials;
+      // The seat may have been swept while the tab was away; try to reclaim it silently.
+      if (mine && await tryResume(mine)) {
+        if (stream === source && credentials === mine) {
+          source.close();
+          connect(mine);
+        }
+        return;
+      }
+      if (stream === source) disconnect('小屋熄灯了，可以重新选一间再进来。');
+    });
     source.onerror = () => {
       if (stream !== source) return;
       // Navigating away can close the stream before pagehide. Keep the
       // session until the server explicitly rejects it or the user leaves.
       if (source.readyState === EventSource.CLOSED) {
-        setTimeout(() => { if (stream === source) connect(session); }, 2000);
+        setTimeout(() => { if (stream === source) connect(session); }, 1500);
       }
-      el('people-label').textContent = '重连中';
-      feedback('连接中断，正在尝试重连…');
+      // Short blips (hot restart / update) reconnect on their own without any UI noise.
+      if (!reconnectNoticeTimer) {
+        reconnectNoticeTimer = setTimeout(() => {
+          reconnectNoticeTimer = 0;
+          if (stream === source) el('people-label').textContent = '重连中';
+        }, 5000);
+      }
     };
   }
 
@@ -271,10 +358,8 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
         name, avatar: 'cat', token: auth.token || '', ...options,
       });
       const session = { pid: entered.pid, roomId: entered.roomId, token: entered.token };
-      try {
-        localStorage.setItem('lamp.name', name);
-        sessionStorage.setItem('lamp.room', JSON.stringify(session));
-      } catch {}
+      try { localStorage.setItem('lamp.name', name); } catch {}
+      saveSession(session);
       connect(session);
     } catch (e) { error(e); }
     finally { busy = false; el('decorate').hidden=!!credentials; }
@@ -309,10 +394,33 @@ export function createLobby({ themes, getTheme, joinTheme, hint, focusEnd, onRoo
       if (credentials === current && el('message').value.trim() === text) el('message').value = '';
     } catch (e) { if (credentials === current) error(e); }
   };
-  try {
-    const saved = JSON.parse(sessionStorage.getItem('lamp.room'));
-    if (saved && performance.getEntriesByType('navigation')[0]?.type === 'reload') connect(saved);
-  } catch {}
+  // Silent re-entry after reload / update / coming back to the site: put the
+  // visitor straight back into their room with the same seat and state.
+  (async () => {
+    const tabSession = readJson(sessionStorage, SESSION_KEY);
+    let candidate = tabSession;
+    if (!candidate) {
+      const last = readJson(localStorage, CANDIDATE_KEY);
+      if (last && last.ts && Date.now() - last.ts < 30 * 60 * 1000) {
+        // Another live tab (same browser) owns this session: never steal it.
+        if (!(await probeOtherTab(last))) candidate = last;
+      }
+    }
+    if (!candidate) return;
+    const ok = await tryResume(candidate);
+    if (ok) {
+      if (!credentials && !busy) connect({ pid: candidate.pid, token: candidate.token, roomId: candidate.roomId });
+      return;
+    }
+    // Ghost expired or room is gone: drop stale credentials silently.
+    if (tabSession) {
+      try { sessionStorage.removeItem(SESSION_KEY); } catch (_) { /* noop */ }
+    }
+    const last = readJson(localStorage, CANDIDATE_KEY);
+    if (last && last.pid === candidate.pid && last.token === candidate.token) {
+      try { localStorage.removeItem(CANDIDATE_KEY); } catch (_) { /* noop */ }
+    }
+  })();
   const actMusic = (action, data = {}) => act('music', { action, ...data });
 
   return {

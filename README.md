@@ -65,6 +65,7 @@ $env:HOST='0.0.0.0'; $env:PORT='5181'; npm start
 cd D:\虫的项目\CatLamp
 npm test                                  # 服务端接口 + SSE 流程
 node tools/scene_check.js http://127.0.0.1:5181   # 3D 场景、房间差异、点击、纸箱、台灯、旋转、缩放、手机
+node tools/hot_check.js                            # 真实模拟热更新：在线页面静默刷新并回到原房间/原位置（自带临时服务 5202）
 node tools/themes_shot.js http://127.0.0.1:5181  # 拍五套主题默认视角截图
 node tools/animals_shot.js http://127.0.0.1:5181 # 拍青柠猫近景
 ```
@@ -107,6 +108,7 @@ CatLamp/
 │  ├─ scene_check.js        # 无头浏览器 3D 全流程检查
 │  ├─ room_check.js         # 本机昼夜、家具布置和模型互动
 │  ├─ study_check.js        # 双页面自习与房间检查
+│  ├─ hot_check.js          # 热更新端到端检查：改资源 + 优雅重启后页面静默回位
 │  ├─ themes_shot.js        # 五套主题默认视角截图
 │  ├─ animals_shot.js       # 小动物近景截图
 │  ├─ make_* / asf/ ...     # 旧 2D/美术管线脚本与素材工具（保留）
@@ -126,7 +128,8 @@ CatLamp/
 这个项目没有构建步骤：前端是原生 ES Module，改完 `public/` 里的文件，刷新浏览器就能看到。服务端负责静态文件、房间、聊天和状态广播，改了 `server/server.js` 才需要重启。
 
 - **运行 / 重启**：`cd D:\虫的项目\CatLamp` → `npm start`；如果 5181 被旧进程占着，先结束占用 5181 的 node 进程再启动。
-- **热更新（不断线）**：收到 `SIGTERM / SIGINT`（`systemctl restart catlamp`、Ctrl+C）时，旧进程会把当前所有房间（成员、座位、猫的状态、聊天、自定义房间、播放队列和播放进度、专注倒计时）同步写入 `data/live-state.json`，新进程启动时读回并给重连留 20 秒宽限；浏览器里的 EventSource 约 1.5 秒后自动重连回原座位，音乐在本地继续播，所以线上更新只需在服务器上 `git pull && systemctl restart catlamp`，玩家不会被踢出房间。限制：快照只保留 2 分钟内且只认优雅退出（`kill -9`、崩溃、断电会丢）；玩家若 20 秒内没重连回来会被移出；已打开的旧页面继续跑旧前端脚本，要体验新界面需要自己刷新一次（刷新后房间状态仍在）。也可用环境变量 `CATLAMP_ADMIN_TOKEN` 启用 `POST /api/admin/shutdown`（请求头 `x-admin-token`）做优雅停止，未设置该变量时接口为 404。
+- **热更新（静默、不断线）**：收到 `SIGTERM / SIGINT`（`systemctl restart catlamp`、Ctrl+C）时，旧进程会把全部房间状态同步写入 `data/live-state.json`（成员、座位、猫的位置姿态 presence、聊天、自定义房间、播放队列/进度/循环、专注倒计时、互动状态），每 4 秒也会周期性快照一次兜底崩溃；新进程启动时读回（30 分钟内有效、读后删除）。浏览器里的 EventSource 约 1.5 秒后自动重连回原座位，短断线不显示任何提示（超过 5 秒才在人数处显示「重连中」）。若新进程的 `public/` 资源指纹（`/api/version`）变化，页面会在 SSE 重连拿到 `state.version` 后**自动静默刷新一次**（`sessionStorage` 记录已刷新版本防循环），刷新后凭本地会话 `POST /api/resume` 回到原房间；所以线上更新只需 `git pull && systemctl restart catlamp`，玩家不会被踢下线、音乐不断、聊天/队列/猫的位置都在。
+- **离开后也能回位（幽灵座位）**：玩家因断线超时/更新/关标签页被移出时，服务器保留其「幽灵记录」30 分钟（含令牌、座位、猫位置、该房间的聊天与歌单）；页面重开时凭浏览器本地保存的会话自动 `POST /api/resume` 恢复原房间、原座位和猫的位置（空房解散了也会重建），无需手动重新加入。主动点「离开」或被同浏览器新标签顶替不保留幽灵。老玩家真被彻底清掉（超过 30 分钟或换了浏览器）就只能重新进房。`data/` 仍不进 git，换机器备份即可。
 - **改房间家具摆放**：编辑 `public/layouts.mjs` 顶部的 `FURNITURE_LAYOUTS`（每项有 `x/z/ry/approach`，`approach` 是走到家具旁边的局部偏移）。`type` 决定用哪个建模函数。
 - **家具落点** 在 public/layouts.mjs 的 FURNITURE_SURFACES 设置局部坐标，y 对应承托面高度，角色始终保持原尺寸。
 - **配色与壁纸** 默认房间用 public/scene.js 的 THEMES。装修选项和颜色在 public/finishes.mjs。改动英文编号会影响存档和联机，改完重启服务。
@@ -147,7 +150,7 @@ CatLamp/
 ## 服务端说明
 
 - 默认 `HOST=127.0.0.1`、`PORT=5181`，可用环境变量覆盖。
-- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
+- `GET /api/models`、`GET /healthz`、`GET /api/lobby`、`GET /api/stream`、`POST /api/enter`、`POST /api/act`；账号接口 `POST /api/register`、`POST /api/login`、`POST /api/logout`、`GET /api/me`（Bearer token 或 `?token=`），`/api/enter` 带 `token` 时使用账号昵称；`POST /api/resume`（roomId + pid + token）静默回到原座位；`GET /api/version` 返回前端资源指纹；设置 `CATLAMP_ADMIN_TOKEN` 后 `POST /api/admin/shutdown`（请求头 `x-admin-token`）可优雅停止（未设置时为 404）。账号与会话存放在 `data/`（可用环境变量 `CATLAMP_DATA` 指定目录），首次启动自动创建，重启保留；`/api/act` 支持 `chat`、`move`、`cover`、`focus`、`presence`（猫的位置/姿态/朝向/专注剩余）、`interact`（lamp / box / hop）、`music`（add / play / pause / seek / next / prev / repeat / remove / clear）与 `leave`。SSE 除 `state`/`room`/`chat`/`bye` 外还有 `presence`、`interact` 和 `music`。容量：每间 12 人（足够 8 人同时测试）、最多 80 间、全局 300 人。
 - 服务端优雅重启会从 `data/live-state.json` 恢复房间和聊天（崩溃、强杀不保留）；账号与会话在 `data/users.json`、`data/sessions.json`，重启始终保留。本机今日记录保留。以后要做在线时长、礼物、装扮、跨会话存档，再引入 SQLite。
 - 只有青柠猫的原图和行走图通过 /art/ 提供。历史素材不对外提供。
 - 目前适合本机或可信局域网使用。没有账号、跨设备记录、私密房间或房主管理功能。浏览器回归检查使用 Chromium 内核，尚未在 Safari、Firefox 和真实手机上验证。
