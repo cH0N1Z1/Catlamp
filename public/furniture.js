@@ -713,26 +713,27 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT, windowTe
     getSurfaceApproach,
     obstacles() {
       const list = [];
-      layout.forEach((item) => {
-        const fp = item.fp || FURNITURE_FOOTPRINTS[item.type];
-        const g = registry.get(item.id);
-        if (!fp || !g || !g.visible) return;
+      const addVolume = (item, g, fp, key) => {
         const ry = g.rotation.y || 0;
         const c = Math.cos(ry), s = Math.sin(ry);
         const lx = fp.cx || 0, lz = fp.cz || 0;
         const x = g.position.x + lx * c + lz * s;
         const z = g.position.z - lx * s + lz * c;
+        const topY = g.position.y + (fp.topY ?? 1.5);
         if (fp.shape === 'circle') {
-          list.push({ id: item.id, type: 'circle', x, z, r: fp.r });
+          list.push({ id: key, type: 'circle', x, z, r: fp.r, ry, topY, pad: fp.pad });
           return;
         }
-        const ac = Math.abs(c), as = Math.abs(s);
-        list.push({
-          id: item.id, type: 'box',
-          x, z,
-          hx: fp.hx * ac + fp.hz * as,
-          hz: fp.hx * as + fp.hz * ac,
-        });
+        // Oriented box: navigation.mjs rotates into local space before testing,
+        // so a rotated chair collides exactly along its visible edges.
+        list.push({ id: key, type: 'box', x, z, ry, hx: fp.hx, hz: fp.hz, topY, pad: fp.pad });
+      };
+      layout.forEach((item) => {
+        const fp = item.fp || FURNITURE_FOOTPRINTS[item.type];
+        const g = registry.get(item.id);
+        if (!fp || !g || !g.visible) return;
+        addVolume(item, g, fp, item.id);
+        (fp.parts || []).forEach((part, i) => addVolume(item, g, part, `${item.id}:part${i}`));
       });
       return list;
     },

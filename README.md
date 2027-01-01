@@ -36,7 +36,7 @@
 - **像素烟花（空天空里放）**：房间四周的空天空会放像素烟花（`public/fireworks.js` 的独立低分辨率画布，锯齿像素块 + 短拖尾）。烟花位置按小屋的屏幕轮廓（凸包）动态避让，只落在屋顶上方、左右和下方的空天空里，不会盖住房间、按钮或打开的面板。形状有：经典球形、圆环、双环、垂柳、爱心、**青柠猫爪**、以及由像素点阵组成的**年份数字**（如 `2027`）。**触发方式**：右上角像素烟花按钮、键盘 `F`、或者直接点击房间外的空白天空；在房间里放烟花会把形状和相对位置同步给同房其他人（同一轮烟花大家一起看）。**元旦氛围**：12 月 31 日晚到 1 月 1 日打开小屋会自动在空天空放烟花（本地氛围，不进房也会放；系统开启「减少动态效果」时自动停掉），第一次打开先放一个年份数字 + 圆环 + 球形。
 - **3D 旋转观察**：three.js 在浏览器里实时建模；全屏画布，计时和同房面板可收起。拖动旋转、滚轮或双指缩放、`R` 重置视角、`H` 隐藏提示。几何体按设备分辨率渲染并开启抗锯齿（DPR 上限 2），像素纹理仍保持 NearestFilter，旋转时边缘不再锯齿、不再发糊。
 - **手绘青柠猫 & 操控**：`WASD` 直接操控走路（相对镜头方向），家具按可见轮廓做碰撞体积，会沿边滑动、走不进家具里。`空格` 蹦上最近能跳到的家具（床/书桌椅/坐垫），落在靠你最近的家具顶面位置；**在家具顶面也能用 WASD 自由走动**（不会锁死在固定点），走到有地面的一侧边缘会自动跳下地面，面朝墙或床头则停在边缘；站在家具上按 `空格` 也会跳回地面，附近没家具时原地蹦一下。也可点地板或地毯寻路，点书桌、茶几、床、扶手椅、圆凳、坐垫可跳上去。点猫冒出昵称，双击跳一下。左下角有一排像素**动作按钮**：站立 / 坐下 / 趴着 / 睡觉 / 跳（再点一次已选的按钮恢复自动）。平时会一直醒着站着，**长时间不动**（约 60 秒趴下、90 秒睡着；在床上更快）才自动揣手睡觉；睡姿时头顶会飘出大小不一的像素 `Zzz`，坐着/趴着姿势改变时尺寸不变。`Q` / `E` 或方向键转视角，`R` 重置视角，`H` 隐藏提示。
-- **避障与碰撞**：`public/navigation.mjs` 对每个主题的家具占地外扩猫身半宽做寻路与碰撞；`CAT_RADIUS = 0.45` 对应猫身约 0.9 宽的可见体积（细尾巴尖可轻擦家具边）。`FURNITURE_FOOTPRINTS` 按家具模型实测的可见轮廓校准：圆凳 r0.56、坐垫 r0.58、茶几 r0.82、书架 1.43×0.31、书桌 1.80×0.775、床 1.58×1.90（中心略偏）、扶手椅 1.03×0.84、唱片机 0.77×0.67、望远镜 0.32×1.10（带偏移）；挂壁大屏不占地，不参与地面寻路；灯罩、植物枝叶、箱盖等高处/薄片不算地面障碍。家具顶面可行走区域定义在 `FURNITURE_TOP_AREAS`（床、书桌、茶几、扶手椅、圆凳、坐垫），WASD 直控用同一套障碍做逐帧碰撞和贴边滑动。无法直达的落点取附近可达位置。下床/出箱/走边回到地面可达点。角色纸片只绕竖轴旋转，俯视时补偿高度。
+- **避障与碰撞**：`public/navigation.mjs` 用旋转 OBB / 圆形体积对全屋家具做寻路与逐帧碰撞；`CAT_RADIUS = 0.56` 贴合猫纸片身体宽度。`FURNITURE_FOOTPRINTS` 按建模实测定义每件家具的主体积、`topY`（实体高度）和 `parts`（床头板、扶手椅靠背与扶手、桌上书堆/台灯、茶几书本/杯子），因此不会从侧面或空中穿进家具；挂壁电视与窗户不占地。顶面可行走区域在 `FURNITURE_TOP_AREAS`；跳跃落地、走下边缘和嵌入恢复都会把猫推出所有实体，`peers.js` 也会把远程猫的显示位置修正到实体外；`room-plan.mjs` 的摆放校验与碰撞共用同一份 footprints。
 - **像素特效**（`public/effects.js`）：唱片机播放时从唱片机上方冒出大小不一、颜色各异的像素音符（♪ ♫ ♬ ♩ ♭ ♯，带描边），暂停/无法播放时停止冒新音符；小猫睡着时头顶飘出大大小小的像素 `Zzz` 并逐渐变大消失。
 - **小而少的文字 UI**：左上角只保留像素时钟、`25:00` 倒计时、`✦ 0` 今日分钟数与像素播放/暂停图标按钮（文字标签只留在无障碍 `aria-label`/`title` 与打开的面板里）；右上角三个图标（布置、一起自习、放烟花）不再显示文字；底部配色点改成像素方块，左下角是像素小猫动作栏。测试用 `tools/effects_shot.js` 可截 `shots/effects-notes.png`、`shots/effects-zzz.png`。
 - **纸箱与灯** 单击纸箱开合，双击进出。藏起来后直接点地面也能出箱。双击台灯或落地灯切换灯光，多件同款也能分别操作。平时按 Q / E 转视角。
@@ -74,6 +74,7 @@ node tools/scene_check.js http://127.0.0.1:5181   # 3D 场景、房间差异、�
 node tools/hot_check.js                            # 真实模拟热更新：在线页面静默刷新并回到原房间/原位置（自带临时服务 5202）
 node tools/window_fg_check.js                      # 窗户家具与前景 WebGL 遮挡层（自带临时服务 5196）
 node tools/layer_furniture_check.js                # 地面图层与电视/唱片机回收重放（自带临时服务 5197）
+node tools/collision_check.js                      # 全屋家具碰撞体积、旋转 OBB、跳跃落地与嵌入恢复（自带临时服务 5194）
 node tools/themes_shot.js http://127.0.0.1:5181  # 拍五套主题默认视角截图
 node tools/animals_shot.js http://127.0.0.1:5181 # 拍青柠猫近景
 node tools/effects_shot.js http://127.0.0.1:5181 # 拍唱片机音符与睡觉 Zzz 特效
@@ -93,7 +94,7 @@ CatLamp/
 │  ├─ scene.js              # 主题、房间外壳、纹理、灯光、相机、点选/走路/纸箱调度
 │  ├─ study.js              # 专注、休息和本地今日记录
 │  ├─ lobby.js              # 建房、加入、成员状态、聊天与重连
-│  ├─ navigation.mjs        # 地面寻路、家具碰撞
+│  ├─ navigation.mjs        # 旋转 OBB/圆形碰撞、地面寻路、空中侧面与嵌入推出
 │  ├─ settings.mjs          # 模型、标签、日出和日落
 │  ├─ layouts.mjs           # 五套默认布局、占地和可坐表面
 │  ├─ room-plan.mjs         # 前后端共用的清单、验证和组合家具
@@ -122,6 +123,7 @@ CatLamp/
 │  ├─ study_check.js        # 双页面自习与房间检查
 │  ├─ hot_check.js          # 热更新端到端检查：改资源 + 优雅重启后页面静默回位
 │  ├─ layer_furniture_check.js # 地面图层与电视/唱片机回收重放
+│  ├─ collision_check.js    # 全屋碰撞体积、旋转 OBB 与跳跃落地检查
 │  ├─ window_fg_check.js    # 窗户家具与前景 WebGL 遮挡层
 │  ├─ themes_shot.js        # 五套主题默认视角截图
 │  ├─ animals_shot.js       # 小动物近景截图
@@ -147,13 +149,14 @@ CatLamp/
 - **离开后也能回位（幽灵座位）**：玩家因断线超时/更新/关标签页被移出时，服务器保留其「幽灵记录」30 分钟（含令牌、座位、猫位置、该房间的聊天与歌单）；页面重开时凭浏览器本地保存的会话自动 `POST /api/resume` 恢复原房间、原座位和猫的位置（空房解散了也会重建），无需手动重新加入。主动点「离开」或被同浏览器新标签顶替不保留幽灵。老玩家真被彻底清掉（超过 30 分钟或换了浏览器）就只能重新进房。`data/` 仍不进 git，换机器备份即可。
 - **改房间家具摆放**：编辑 `public/layouts.mjs` 顶部的 `FURNITURE_LAYOUTS`（每项有 `x/z/ry/approach`，`approach` 是走到家具旁边的局部偏移）。`type` 决定用哪个建模函数。
 - **家具落点** 在 public/layouts.mjs 的 FURNITURE_SURFACES 设置局部坐标，y 对应承托面高度，角色始终保持原尺寸。
+- **碰撞体积** 在 public/layouts.mjs 的 `FURNITURE_FOOTPRINTS` 按建模尺寸定义每件家具的主体积、`topY`（实体高度）与 `parts`（靠背/扶手/桌面摆件）；`FURNITURE_TOP_AREAS` 定义可行走的顶面区域。`public/navigation.mjs` 负责旋转 OBB、线段寻路、空中侧面阻挡与嵌入推出；`room-plan.mjs` 的摆放校验与它共用同一份 footprints。改建模尺寸时三处一起核对。
 - **配色与壁纸** 默认房间用 public/scene.js 的 THEMES。装修选项和颜色在 public/finishes.mjs。改动英文编号会影响存档和联机，改完重启服务。
 - **绿猫动画** 在 public/catFrames.js 改像素和姿势。public/paperAnimals.js 控制帧切换、受光和行走。修改尺寸时要一起核对 public/navigation.mjs 的 CAT_RADIUS。
 - **点击与跳跃** 在 public/scene.js 查找 handleTapAt、schedule、perform 和 arc。纸箱铰链和台灯在 public/furniture.js。
 - **多人同步** 本地状态在 scene.js 的 reportSelf 汇总并经 lobby.js 的 reportPresence 上报；同房其他猫由 public/peers.js 渲染、插值、显示昵称状态卡和头顶气泡。改 presence 字段需同步核对 server/server.js 的 sanitizePresence。
 - **底部操作提示**：现在默认不显示。想改文案就编辑 `public/scene.html` 里的 `<div class="hint" id="hint">` 直接写文字（写空即隐藏）；它同时兼作临时提示条（如「钻进纸箱里啦」），完全删掉元素也可以，`showHint` 会安全跳过。
-- **播放器** 逻辑在 `public/music.js`，界面在 `public/scene.html` 的 `#music`；唱片机是固定家具：建模在 `public/furniture.js` 的 `recordPlayer`、各主题位置在 `public/layouts.mjs`、黑胶旋转由 `updatePlayer` 驱动；服务端播放列表在 `server/server.js` 的 `room.music`，改字段时同步核对 `publicMusic` 与 `normalizeMusicUrl`。唱片机属于房间固定设施，不进装修清单（`room-plan.mjs` 的 `expandPlan` 会自动补上，旧存档的房间也有）。
-- **电视机** 逻辑在 `public/tv.js`，界面在 `public/scene.html` 的 `#video`，屏幕叠加层是 `#tv-screen`（DOM iframe 用投影矩阵贴在 3D 屏幕四角上；`scene.js` 的 `updateTvScreen` 负责投影和朝向判断）；挂壁大屏建模在 `public/furniture.js` 的 `tv`（4.6×2.5875，中心高 4.1；改尺寸要同步改 `screenRigs` 与 `room-plan.mjs` 的 `fit.tv`）、各主题位置在 `public/layouts.mjs`（后墙 ry=0、左墙 ry=π/2；`validatePlan` 让电视不参与地面碰撞检查），屏幕四角由 `furniture.getScreenCorners("tv")` 提供；服务端放映单在 `server/server.js` 的 `room.video`，改字段时同步核对 `publicVideo`、`bilibiliIds`、`normalizeVideoInput` 与 `fetchBilibiliMeta`。电视机同样是固定设施，`room-plan.mjs` 的 `expandPlan` 会自动补上。
+- **播放器** 逻辑在 `public/music.js`，界面在 `public/scene.html` 的 `#music`；唱片机家具：建模在 `public/furniture.js` 的 `recordPlayer`、各主题位置在 `public/layouts.mjs`、黑胶旋转由 `updatePlayer` 驱动；服务端播放列表在 `server/server.js` 的 `room.music`，改字段时同步核对 `publicMusic` 与 `normalizeMusicUrl`。唱片机是可拖动、旋转、复制、回收和重新放置的普通家具，位于 `room-plan.mjs` 的 `catalog`。
+- **电视机** 逻辑在 `public/tv.js`，界面在 `public/scene.html` 的 `#video`，屏幕叠加层是 `#tv-screen`（DOM iframe 用投影矩阵贴在 3D 屏幕四角上；`scene.js` 的 `updateTvScreen` 负责投影和朝向判断）；挂壁大屏建模在 `public/furniture.js` 的 `tv`（4.6×2.5875，中心高 4.1；改尺寸要同步改 `screenRigs` 与 `room-plan.mjs` 的 `fit.tv`）、各主题位置在 `public/layouts.mjs`（后墙 ry=0、左墙 ry=π/2；`validatePlan` 让电视不参与地面碰撞检查），屏幕四角由 `furniture.getScreenCorners("tv")` 提供；服务端放映单在 `server/server.js` 的 `room.video`，改字段时同步核对 `publicVideo`、`bilibiliIds`、`normalizeVideoInput` 与 `fetchBilibiliMeta`。电视机同样是可贴墙拖动、复制、回收和重新放置的普通家具。
 - **烟花** 在 `public/fireworks.js`：低分辨率 `#fx-canvas`（z-index 3，位于场景之上、电视屏幕与 HUD 之下）+ `requestAnimationFrame` 粒子循环；可选位置靠 `scene.js` 的 `roomScreenHull()`（把小屋关键 3D 角点投影后求凸包）和 DOM 界面矩形共同避让。形状列表在 `FIREWORK_KINDS`，新形状同时要在 `server/server.js` 的 `FIREWORK_KINDS` 和 `EXTENTS` 里登记。手动放烟花走 `/api/act` 的 `firework` 与 SSE `firework`；元旦自动氛围只在本地播放、不广播；按 `prefers-reduced-motion` 自动关闭。
 - **加新检查**：改 `tools/scene_check.js`，用 `window.__scene` 的 debug 接口（`getAnimals / getInteraction / selectAnimal / moveAnimal / surfaceScreenPoint / furnitureScreenPoint / floorScreenPoint` 等）。改完必须跑上面「验证」里的命令。
 - **不要碰 9333 端口**：检查脚本用 9334+ 的独立 profile；用户自己的浏览器调试端口是 9333。

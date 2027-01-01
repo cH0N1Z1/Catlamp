@@ -1,5 +1,5 @@
 // Shared by browser and server. Plans contain only object IDs and transforms.
-import { layoutFor, windowPlacement } from './layouts.mjs';
+import { layoutFor, windowPlacement, FURNITURE_FOOTPRINTS } from './layouts.mjs';
 import { models } from './settings.mjs';
 
 const names = {
@@ -85,24 +85,32 @@ export function expandPlan(theme, plan, files) {
   return result;
 }
 
-// Use fitted floor bounds for editing. The cat's separate walk clearance
-// is deliberately larger. Existing theme placements are always retained.
-const fit = {
-  bed:[1.58,1.94], desk:[1.8,0.78], stool:[0.56,0.56], bookshelf:[1.43,0.31],
-  table:[0.82,0.82], plant:[0.46,0.46], armchair:[1.03,0.96], cushion:[0.58,0.58],
-  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.77,0.64], tv:[2.3,0.06], window:[1.98,0.06],
-};
+// Editing bounds come from the exact same collision footprints that the cat
+// uses, so the editor can never allow two pieces to overlap into one solid.
+const wallFit = { tv:[2.3,0.06], window:[1.98,0.06] };
+const editable = item => !['deskDecor','lamp','rug'].includes(item.type)
+  && (item.type in FURNITURE_FOOTPRINTS || item.type in wallFit || item.type === 'model');
 function bounds(item) {
-  const [w,h] = fit[item.type] || [item.size/2,item.size/2];
-  const c = Math.abs(Math.cos(item.ry)), s = Math.abs(Math.sin(item.ry));
-  return {...item, w:w*c+h*s,h:h*c+w*s};
+  const fp = FURNITURE_FOOTPRINTS[item.type];
+  const c = Math.cos(item.ry), s = Math.sin(item.ry);
+  const ac = Math.abs(c), as = Math.abs(s);
+  if (fp) {
+    const ox = fp.cx || 0, oz = fp.cz || 0;
+    const cx = item.x + ox * c + oz * s;
+    const cz = item.z - ox * s + oz * c;
+    const w = fp.shape === 'circle' ? fp.r : fp.hx * ac + fp.hz * as;
+    const h = fp.shape === 'circle' ? fp.r : fp.hx * as + fp.hz * ac;
+    return { ...item, cx, cz, w, h };
+  }
+  const [w0, h0] = wallFit[item.type] || [Number(item.size || 1.4) / 2, Number(item.size || 1.4) / 2];
+  return { ...item, cx: item.x, cz: item.z, w: w0 * ac + h0 * as, h: w0 * as + h0 * ac };
 }
 export function validatePlan(theme, plan, files) {
   const originals = originalPlan(theme);
-  const items = expandPlan(theme,plan,files).filter(i=>i.type in fit || i.type==='model').map(bounds);
+  const items = expandPlan(theme,plan,files).filter(editable).map(bounds);
   const changed = a => !originals.some(b=>a.id===b.id && a.x===b.x && a.z===b.z && a.ry===b.ry);
   for (const a of items.filter(changed)) {
-    if (Math.abs(a.x)+a.w > 6.001 || Math.abs(a.z)+a.h > 5.001) throw Error(a.label+'超出地板了');
+    if (Math.abs(a.cx)+a.w > 6.001 || Math.abs(a.cz)+a.h > 5.001) throw Error(a.label+'超出地板了');
 
     // Wall-mounted pieces hang on one of the four wall lines and face into
     // the room, sliding along that wall only.
@@ -117,9 +125,8 @@ export function validatePlan(theme, plan, files) {
     for (const b of items) {
       // Rugs lie under furniture and wall-mounted pieces hang above it, so
       // neither takes part in floor collision checks.
-      if (b===a || (b.type==='rug') !== (a.type==='rug')) continue;
-      if (isWallMounted(a.type) || isWallMounted(b.type)) continue;
-      if (Math.abs(a.x-b.x)<a.w+b.w-0.01 && Math.abs(a.z-b.z)<a.h+b.h-0.01)
+      if (b===a || isWallMounted(a.type) || isWallMounted(b.type)) continue;
+      if (Math.abs(a.cx-b.cx)<a.w+b.w-0.01 && Math.abs(a.cz-b.cz)<a.h+b.h-0.01)
         throw Error(a.label+'和'+b.label+'挤在一起了');
     }
   }

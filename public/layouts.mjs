@@ -65,7 +65,7 @@ export const FURNITURE_LAYOUTS = {
     { id: 'table', type: 'table', x: 0.85, z: 0.24, ry: 0, approach: [0, 1.3] },
     { id: 'cushion', type: 'cushion', x: 2.05, z: 2.48, ry: 0, approach: null },
     { id: 'plant', type: 'plant', x: 5.05, z: 2.8, ry: 0, approach: [-1.2, 0.1] },
-    { id: 'recordPlayer', type: 'recordPlayer', x: 4.55, z: 1.1, ry: 0, approach: null },
+    { id: 'recordPlayer', type: 'recordPlayer', x: -0.8, z: -3.6, ry: 0, approach: null },
     { id: 'tv', type: 'tv', x: -0.8, z: -4.93, ry: 0, approach: null },
     { id: 'box', type: 'box', x: -2.55, z: 3.45, ry: 0, approach: [1.84, 0] },
   ],
@@ -112,25 +112,51 @@ export function windowPlacement(themeId) {
   };
 }
 
-/* Footprints are only used by the walkable-floor logic. Furniture still
-   has no idea where the room is; scene.js asks for these obstacles. */
-/* Collision footprints matched to the visible ground-level silhouette of each
-   piece (measured from the built meshes). cx/cz are optional local offsets.
-   Tall overhangs (lamp shades, plant leaves, telescope tube above the tripod,
-   open box flaps) are not ground obstacles. */
+/* Collision volumes measured from the actual built meshes in furniture.js.
+   Each main volume spans the ground-level silhouette; `topY` is the height of
+   the solid body (used to stop airborne cats from sliding through its side),
+   and `parts` adds taller sub-volumes such as chair backs, armrests and table
+   props. cx/cz are optional local offsets from the furniture group origin. */
 export const FURNITURE_FOOTPRINTS = {
-  bed: { shape: 'box', hx: 1.58, hz: 1.90, cz: -0.05 },
-  desk: { shape: 'box', hx: 1.80, hz: 0.775 },
-  stool: { shape: 'circle', r: 0.56 },
-  cushion: { shape: 'circle', r: 0.58 },
-  plant: { shape: 'circle', r: 0.48 },
-  box: { shape: 'box', hx: 0.80, hz: 0.60 },
-  bookshelf: { shape: 'box', hx: 1.43, hz: 0.31 },
-  armchair: { shape: 'box', hx: 1.03, hz: 0.84, cz: -0.06 },
-  table: { shape: 'circle', r: 0.82 },
-  telescope: { shape: 'box', hx: 0.32, hz: 1.10, cz: -0.39 },
-  floorLamp: { shape: 'circle', r: 0.40 },
-  recordPlayer: { shape: 'box', hx: 0.77, hz: 0.67, cz: 0.01 },
+  bed: {
+    shape: 'box', hx: 1.58, hz: 1.885, cz: -0.065, topY: 1.09,
+    parts: [
+      { shape: 'box', hx: 1.56, hz: 0.12, cz: -1.83, topY: 1.78 }, // headboard
+      { shape: 'box', hx: 1.56, hz: 0.09, cz: 1.73, topY: 0.68 },  // footboard
+      { shape: 'box', hx: 0.91, hz: 0.43, cz: -1.07, topY: 1.24 }, // pillow
+    ],
+  },
+  desk: { shape: 'box', hx: 1.80, hz: 0.775, topY: 1.81 },
+  deskDecor: {
+    shape: 'box', hx: 0.50, hz: 0.36, cx: -0.18, cz: -0.22, topY: 2.2, pad: 0.22,
+    parts: [
+      { shape: 'circle', r: 0.16, cx: 1.25, cz: 0.30, topY: 2.18, pad: 0.22 }, // mug
+    ],
+  },
+  lamp: { shape: 'circle', r: 0.34, topY: 3.3, pad: 0.22 }, // desk lamp above the desk
+  stool: { shape: 'circle', r: 0.56, topY: 1.31 },
+  cushion: { shape: 'circle', r: 0.58, topY: 0.25 },
+  plant: { shape: 'circle', r: 0.46, topY: 0.68 },
+  box: { shape: 'box', hx: 0.80, hz: 0.60, topY: 1.02 },
+  bookshelf: { shape: 'box', hx: 1.43, hz: 0.31, topY: 3.50 },
+  armchair: {
+    shape: 'box', hx: 1.03, hz: 0.825, cz: -0.0475, topY: 0.97,
+    parts: [
+      { shape: 'box', hx: 0.98, hz: 0.19, cz: -0.68, topY: 2.14 }, // backrest
+      { shape: 'box', hx: 0.15, hz: 0.75, cx: -0.88, topY: 1.45 }, // left arm
+      { shape: 'box', hx: 0.15, hz: 0.75, cx: 0.88, topY: 1.45 },  // right arm
+    ],
+  },
+  table: {
+    shape: 'circle', r: 0.82, topY: 1.31,
+    parts: [
+      { shape: 'box', hx: 0.30, hz: 0.24, cx: 0.23, cz: -0.38, topY: 1.50, pad: 0.22 }, // books
+      { shape: 'circle', r: 0.16, cx: -0.38, cz: -0.36, topY: 1.58, pad: 0.22 },         // mug
+    ],
+  },
+  telescope: { shape: 'box', hx: 0.30, hz: 0.45, cz: -0.20, topY: 1.10 },
+  floorLamp: { shape: 'circle', r: 0.40, topY: 0.40 },
+  recordPlayer: { shape: 'box', hx: 0.77, hz: 0.675, cz: 0.01, topY: 0.86 },
 };
 
 /* Where a paper pet can sit/perch on a piece of furniture.
@@ -148,7 +174,7 @@ export const FURNITURE_SURFACES = {
    stay inside). y matches FURNITURE_SURFACES so the cat can roam on top. */
 export const FURNITURE_TOP_AREAS = {
   desk: { shape: 'box', hx: 1.70, hz: 0.70, cx: 0.0, cz: 0.0, y: 1.868 },
-  table: { shape: 'circle', r: 0.70, cx: 0.0, cz: 0.05, y: 1.34 },
+  table: { shape: 'circle', r: 0.78, cx: 0.0, cz: 0.05, y: 1.34 },
   bed: { shape: 'box', hx: 1.22, hz: 1.00, cx: 0.0, cz: 0.50, y: 1.09 },
   armchair: { shape: 'box', hx: 0.65, hz: 0.50, cx: 0.0, cz: 0.10, y: 0.98 },
   stool: { shape: 'circle', r: 0.42, cx: 0.0, cz: 0.0, y: 1.315 },

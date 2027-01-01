@@ -73,7 +73,7 @@ function statusText(p) {
   return p.presence?.rest ? '休息中' : '在线';
 }
 
-export function createPeerCats(scene, getSelfState) {
+export function createPeerCats(scene, getSelfState, resolveRemote = null) {
   const atlas = catAtlas();
   const layer = document.getElementById('peer-layer') || document.body.appendChild(
     Object.assign(document.createElement('div'), { id: 'peer-layer' }),
@@ -215,6 +215,7 @@ export function createPeerCats(scene, getSelfState) {
     const snap = s.snap;
     const px = it.pos.x, pz = it.pos.z;
     it.pos.x = s.x; it.pos.y = s.y; it.pos.z = s.z;
+    resolveRemote?.(it.pos);
     it.facingLeft = snap.facingLeft;
     it.remotePose = snap.pose;
     it.remoteFrame = snap.frame;

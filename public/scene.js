@@ -4,7 +4,7 @@ import {models} from './settings.mjs';
 import {originalPlan} from './room-plan.mjs';
 import { createSky } from './daylight.js';
 import { setupStudy } from './study.js';
-import { createNavigation, CAT_RADIUS } from './navigation.mjs';
+import { createNavigation, CAT_RADIUS, ROOM_BOUNDS, blockedBy, resolvePosition } from './navigation.mjs';
 import { FURNITURE_FOOTPRINTS } from './layouts.mjs';
 import { createRoomEffects } from './effects.js';
 import * as THREE from './vendor/three.module.js';
@@ -771,7 +771,12 @@ function buildRoom(theme) {
   animals.select('cat');
   effects = createRoomEffects(scene);
 
-  peers = createPeerCats(scene, () => animals?.getState('cat'));
+  peers = createPeerCats(scene, () => animals?.getState('cat'), (pos) => {
+    // Even a peer running older code or reconnecting mid-move must never be
+    // drawn inside a solid: clamp its displayed position to legal space.
+    const r = resolvePosition(pos.x, pos.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, pos.y);
+    pos.x = r.x; pos.z = r.z;
+  });
   if (roomState) {
     peers.sync(roomState.players, selfId);
     if (roomState.interactions) applySharedInteractions(roomState.interactions);
@@ -968,7 +973,6 @@ function resetView() {
 
 let navigation;
 let navObstacles = [];
-const ROOM_BOUNDS = { left: -5.15, right: 5.25, back: -4.3, front: 4.3 };
 function rebuildNavigation() {
   navObstacles = furniture ? furniture.obstacles() : [];
   navigation = createNavigation(navObstacles);
@@ -1389,15 +1393,23 @@ async function exitBox(id,g) {
 /* ---- direct control: WASD walking with real collision, Space to jump ---- */
 
 let driving = false;
-function blockedAt(x, z) {
-  for (const ob of navObstacles) {
-    if (ob.type === 'circle') {
-      if (Math.hypot(x - ob.x, z - ob.z) <= ob.r + CAT_RADIUS - 0.02) return true;
-    } else if (Math.abs(x - ob.x) <= ob.hx + CAT_RADIUS - 0.02 && Math.abs(z - ob.z) <= ob.hz + CAT_RADIUS - 0.02) {
-      return true;
-    }
-  }
-  return false;
+/* Exact oriented-volume test shared with the click-to-walk navigator.
+   `footY` lets a cat fly *over* a low piece while still blocking its side
+   below that piece's top height. */
+function blockedAt(x, z, footY = 0.032) {
+  return blockedBy(x, z, navObstacles, CAT_RADIUS, footY);
+}
+/* Recover if a cat ever ends up embedded (e.g. furniture moved under it). */
+function resolveCatPosition(st) {
+  if (!st || !animals || !navObstacles.length) return false;
+  const r = resolvePosition(st.x, st.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, st.y);
+  if (!r.moved) return false;
+  animals.place('cat', r.x, r.z, {
+    y: st.y, seat: st.seat, frozen: st.frozen,
+    visible: st.visible, facing: st.facingLeft,
+  });
+  dirty = true;
+  return true;
 }
 function interruptForMove() {
   if (!animals || editor?.active || !furniture || occupiedId) return;
@@ -1447,15 +1459,22 @@ function updateJumpPhysics(dt) {
   const support = supportAt(st.x, st.z, st.y);
   if (catPhys.vy <= 0 && ny <= support.y) {
     // Touchdown on the floor or on whatever furniture top is underneath.
+    // Resolve against solid volumes first so a landing can never embed the
+    // cat inside a chair arm, coffee table or cabinet side.
     catPhys.air = false;
     catPhys.vy = 0;
-    if (support.id) {
+    const topSpot = support.id
+      ? resolvePosition(st.x, st.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, support.y)
+      : null;
+    const canPerch = topSpot && furniture.clampToTop(support.id, topSpot.x, topSpot.z)?.inside;
+    if (canPerch) {
       perched.set('cat', support.id);
-      landings.set(support.id, { x: st.x, y: GROUND_Y, z: st.z });
-      animals.place('cat', st.x, st.z, { y: support.y, seat: support.seat, frozen: false });
+      landings.set(support.id, { x: topSpot.x, y: GROUND_Y, z: topSpot.z });
+      animals.place('cat', topSpot.x, topSpot.z, { y: support.y, seat: support.seat, frozen: false });
     } else {
+      const floorSpot = resolvePosition(st.x, st.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, GROUND_Y);
       perched.delete('cat');
-      animals.place('cat', st.x, st.z, { y: GROUND_Y, frozen: false });
+      animals.place('cat', floorSpot.x, floorSpot.z, { y: GROUND_Y, frozen: false });
     }
     dirty = true;
     return;
@@ -1478,13 +1497,27 @@ function edgeLanding(edge, mx, mz) {
 }
 function updateDirectMove(now, dt) {
   if (!animals || !furniture || editor?.active) { releaseDrive(); return; }
+  if (!occupiedId && !catPhys.air && !running && !tweens.length) {
+    const cur = animals.getState('cat');
+    if (cur?.visible && resolveCatPosition(cur)) {
+      const after = animals.getState('cat');
+      const perchId = perched.get('cat');
+      if (perchId && !furniture.clampToTop(perchId, after.x, after.z)?.inside) {
+        perched.delete('cat');
+        catPhys.air = true;
+        catPhys.vy = 0;
+        animals.drive('cat', after.x, after.z, after.facingLeft, { y: after.y, air: true });
+      }
+    }
+  }
   const fwd = (moveKeys.has('w') ? 1 : 0) - (moveKeys.has('s') ? 1 : 0);
   const strafe = (moveKeys.has('d') ? 1 : 0) - (moveKeys.has('a') ? 1 : 0);
   if (!fwd && !strafe) { releaseDrive(); return; }
   if (occupiedId) return;
   const st0 = animals.getState('cat');
   if (catPhys.air) {
-    // Full air control: steer over furniture, land wherever physics puts you.
+    // Full air control above furniture tops; the sides of taller solids still
+    // block horizontal travel at lower altitudes.
     const theta = orbit.theta;
     const sin = Math.sin(theta), cos = Math.cos(theta);
     let mx = -sin * fwd + cos * strafe;
@@ -1492,8 +1525,13 @@ function updateDirectMove(now, dt) {
     const len = Math.hypot(mx, mz) || 1;
     mx /= len; mz /= len;
     const step = 2.35 * Math.min(0.05, Math.max(0.001, dt));
-    const nx = clamp(st0.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
-    const nz = clamp(st0.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
+    let nx = clamp(st0.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
+    let nz = clamp(st0.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
+    if (blockedAt(nx, nz, st0.y)) {
+      if (!blockedAt(nx, st0.z, st0.y)) nz = st0.z;
+      else if (!blockedAt(st0.x, nz, st0.y)) nx = st0.x;
+      else { nx = st0.x; nz = st0.z; }
+    }
     const screenDx = mx * cos - mz * sin;
     const facingLeft = Math.abs(screenDx) > 0.08 ? screenDx < 0 : st0.facingLeft;
     animals.drive('cat', nx, nz, facingLeft, { y: st0.y, air: true });
@@ -1562,9 +1600,9 @@ function updateDirectMove(now, dt) {
   let nx = clamp(st.x + mx * step, ROOM_BOUNDS.left, ROOM_BOUNDS.right);
   let nz = clamp(st.z + mz * step, ROOM_BOUNDS.back, ROOM_BOUNDS.front);
   // Furniture has a real collision volume: slide along it instead of walking through.
-  if (blockedAt(nx, nz) && !blockedAt(st.x, st.z)) {
-    if (!blockedAt(nx, st.z)) nz = st.z;
-    else if (!blockedAt(st.x, nz)) nx = st.x;
+  if (blockedAt(nx, nz, st.y)) {
+    if (!blockedAt(nx, st.z, st.y)) nz = st.z;
+    else if (!blockedAt(st.x, nz, st.y)) nx = st.x;
     else { nx = st.x; nz = st.z; }
   }
   animals.drive('cat', nx, nz, facingLeft, null);
@@ -2006,11 +2044,17 @@ function init() {
     const surface = pr.seat ? furniture.getSurface(pr.seat) : null;
     const spot = surface ? furniture.clampToTop(pr.seat, pr.x, pr.z) : null;
     if (surface && spot) {
-      perched.set('cat', pr.seat);
-      animals.place('cat', spot.x, spot.z, { y: surface.y, visible: true, frozen: false, seat: surface.type, facing: !!pr.facingLeft });
+      const safe = resolvePosition(spot.x, spot.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, surface.y);
+      if (furniture.clampToTop(pr.seat, safe.x, safe.z)?.inside) {
+        perched.set('cat', pr.seat);
+        animals.place('cat', safe.x, safe.z, { y: surface.y, visible: true, frozen: false, seat: surface.type, facing: !!pr.facingLeft });
+      } else {
+        const ground = resolvePosition(pr.x, pr.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, GROUND_Y);
+        animals.place('cat', ground.x, ground.z, { y: GROUND_Y, visible: true, frozen: false, facing: !!pr.facingLeft });
+      }
     } else {
-      const ground = navigation.nearest({ x: pr.x, z: pr.z }) || { x: pr.x, z: pr.z };
-      animals.place('cat', ground.x, ground.z, { y: pr.y, visible: true, frozen: false, facing: !!pr.facingLeft });
+      const ground = resolvePosition(pr.x, pr.z, navObstacles, CAT_RADIUS, ROOM_BOUNDS, pr.y ?? GROUND_Y);
+      animals.place('cat', ground.x, ground.z, { y: pr.y ?? GROUND_Y, visible: true, frozen: false, facing: !!pr.facingLeft });
     }
     if (['sit', 'loaf', 'sleep'].includes(pr.pose)) animals.setPose('cat', pr.pose);
     dirty = true;
@@ -2280,8 +2324,20 @@ window.__scene = {
     if (animals) animals.advanceIdle('cat', seconds);
     dirty = true;
   },
-  isBlocked(x, z) {
-    return blockedAt(x, z);
+  isBlocked(x, z, footY = 0.032) {
+    return blockedAt(x, z, footY);
+  },
+  getObstacles() {
+    return navObstacles.map(o => ({ ...o }));
+  },
+  getCatState() {
+    return animals ? animals.getState('cat') : null;
+  },
+  setCatForTest(x, z, y = GROUND_Y) {
+    if (!animals) return false;
+    animals.place('cat', x, z, { y });
+    dirty = true;
+    return true;
   },
   peerScreenPoint(pid) {
     const it = peers?.states().find((s) => s.pid === pid);
