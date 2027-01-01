@@ -433,11 +433,31 @@ async function resolveShortLink(url) {
   }
 }
 
+/* Direct media links (mp4/webm/ogg/m4v) play through the browser's native
+   <video> element: no B站 iframe startup jitter, no per-user login needed,
+   and sub-second room sync. The server only stores the URL; media bytes go
+   straight from the source CDN to each client. */
+const DIRECT_MEDIA_EXT = /\.(mp4|webm|ogg|ogv|m4v|mov)(?:[?#]|$)/i;
+function directMediaUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch (_) { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (!DIRECT_MEDIA_EXT.test(u.pathname)) return null;
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".local")
+    || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
+    || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    || /^\[?::1\]?$/.test(host) || /^0+\./.test(host)) return null;
+  return u.toString();
+}
+
 async function normalizeVideoInput(input) {
   const raw = typeof input === "string" ? input.trim() : "";
   if (!raw || raw.length > MAX_MUSIC_URL) return null;
   const direct = bilibiliIds(raw);
   if (direct) return direct;
+  const media = directMediaUrl(raw);
+  if (media) return { direct: media };
   const short = raw.match(/https?:\/\/(?:b23\.tv|bili2233\.cn)\/[0-9A-Za-z]+/i);
   if (!short) return null;
   const resolved = await resolveShortLink(short[0]);
@@ -499,6 +519,12 @@ async function fetchBilibiliView(query, cookie) {
 }
 
 async function fetchBilibiliMeta(ids) {
+  if (ids.direct) {
+    let title = "";
+    try { title = decodeURIComponent(new URL(ids.direct).pathname.split("/").pop() || ""); }
+    catch (_) { /* keep generic title */ }
+    return { title: cleanText(title.replace(/\.[^.]+$/, ""), 80) || "直链视频", duration: 0 };
+  }
   const query = ids.bvid ? `bvid=${encodeURIComponent(ids.bvid)}` : `aid=${encodeURIComponent(ids.aid)}`;
   let json = await fetchBilibiliView(query, await bilibiliCookies());
   // Risk-controlled or expired fingerprint: refresh the anonymous cookie once.
@@ -529,6 +555,7 @@ function currentVideo(video) {
 function publicVideoTrack(t) {
   return {
     id: t.id, bvid: t.bvid || "", aid: t.aid || "", page: t.page || 1,
+    direct: t.direct || "",
     title: t.title, duration: t.duration || 0, by: t.by,
   };
 }
@@ -542,6 +569,7 @@ function publicVideo(video, now = Date.now()) {
     current: track ? publicVideoTrack(track) : null,
     playing: !!video.playing,
     position: videoPosition(video, now),
+    serverNow: now,
   };
 }
 
@@ -1372,16 +1400,17 @@ async function handleAction(req, res) {
         return fail(res, 400, "LIST_FULL", "放映单满啦（最多 30 个视频）");
       }
       const ids = await normalizeVideoInput(body.url);
-      if (!ids) return fail(res, 400, "BAD_VIDEO", "请贴 B 站视频链接（bilibili.com/video/BV… 或 b23.tv 短链）");
+      if (!ids) return fail(res, 400, "BAD_VIDEO", "请贴 B 站视频链接、b23.tv 短链或 .mp4/.webm 直链");
       player.lastVideoAt = now;
       const meta = await fetchBilibiliMeta(ids);
       if (rooms.get(room.id) !== room) return fail(res, 410, "GONE", "这间小屋已经熄灯啦");
       const title = cleanText(body.title, 80)
         || (meta && meta.title)
-        || (ids.bvid ? `B 站视频 ${ids.bvid}` : `B 站视频 av${ids.aid}`);
+        || (ids.bvid ? `B 站视频 ${ids.bvid}` : ids.direct ? "直链视频" : `B 站视频 av${ids.aid}`);
       const track = {
         id: nextTrackId++,
-        bvid: ids.bvid, aid: ids.aid, page: ids.page,
+        bvid: ids.bvid || "", aid: ids.aid || "", page: ids.page || 1,
+        direct: ids.direct || "",
         title,
         duration: meta ? meta.duration : 0,
         by: player.name,
@@ -1547,6 +1576,20 @@ const sweeper = setInterval(() => {
   }
 }, 5000);
 sweeper.unref();
+
+// Keep every client's video clock pinned to the server's clock. Without this,
+// a single broadcast followed by local Date.now() drift lets viewers slowly
+// fall out of sync (especially when their iframe starts seconds later).
+const videoClock = setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (!room.video?.playing) continue;
+    let connected = false;
+    for (const p of room.players.values()) if (p.res) { connected = true; break; }
+    if (connected) broadcastVideo(room);
+  }
+}, 2000);
+videoClock.unref();
 
 // Periodic snapshot: survives crashes / hard kills without waiting for SIGTERM.
 const snapshotTimer = setInterval(() => {

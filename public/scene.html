@@ -15,6 +15,7 @@
   <div id="tv-clip" hidden>
   <div id="tv-screen" hidden>
     <iframe id="tv-frame" title="B 站视频" hidden allow="autoplay; fullscreen; picture-in-picture" allowfullscreen scrolling="no" frameborder="0"></iframe>
+    <video id="tv-native" hidden playsinline preload="auto"></video>
     <div id="tv-idle" class="tv-state">
       <svg viewBox="0 0 22 16" fill="currentColor" aria-hidden="true">
         <rect x="3.5" y="3.5" width="15" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -164,14 +165,14 @@
     <div class="row"><strong>放映单</strong><span id="video-count"></span></div>
     <ol id="video-list" aria-label="放映单"></ol>
     <form id="video-form">
-      <label>B 站视频链接<input id="video-url" placeholder="bilibili.com/video/BV…、b23.tv 短链或嵌入代码" autocomplete="off" maxlength="500"></label>
+      <label>视频链接<input id="video-url" placeholder="B 站链接、b23.tv 短链或 .mp4 / .webm 直链" autocomplete="off" maxlength="500"></label>
       <label>标题（可选）<input id="video-name" placeholder="留空自动取视频标题" maxlength="80" autocomplete="off"></label>
       <div class="music-add-row">
         <button class="wide" type="submit">加入放映单</button>
         <button class="primary wide" type="button" id="video-add-play">加入并播放</button>
       </div>
     </form>
-    <small id="video-note" role="status">单击电视机打开面板，双击播放或暂停；放映单和进度同步给房间里的每个人。VIP、付费或仅限 App 的视频可能无法播放。</small>
+    <small id="video-note" role="status">单击电视机打开面板，双击播放或暂停；放映单和进度同步给房间里的每个人。贴 mp4 / webm 直链可以精确同步、无 B 站高清引导。</small>
     <div id="video-feedback" role="status"></div>
   </section>
   <section id="social" class="sheet floating" hidden aria-label="一起自习">

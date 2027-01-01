@@ -54,10 +54,17 @@ function quadMatrix(points, W, H) {
 }
 
 export function setupVideo({ act, onExpand }) {
-  let current = null;       // latest room video snapshot { list, index, current, playing, position }
+  let current = null;       // latest room video snapshot { list, index, current, playing, position, serverNow }
   let receivedAt = 0;
+  let clockOffset = 0;      // serverNow - Date.now(); aligns every viewer to one clock
+  let clockReady = false;
   let loadedTrackId = 0;
-  let frameStart = 0;       // server position we handed to the iframe
+  let frameStart = 0;       // room position we handed to the active player
+  let lastLoadAt = 0;
+  let alignPass = 0;        // bounded startup re-alignments for B站 iframe latency
+  let alignTrack = 0;
+  let alignTimer = 0;
+  let lastDriftCheck = 0;
   let loading = false;
   let busy = false;
   let seeking = false;
@@ -72,8 +79,10 @@ export function setupVideo({ act, onExpand }) {
      browser's sticky activation lets every later video autoplay normally. */
   const coarse = matchMedia('(pointer: coarse) and (hover: none)').matches;
   let unlocked = !coarse;
+  let autoplayBlocked = false;
 
   const frame = el('tv-frame');
+  const native = el('tv-native');
   const clipEl = el('tv-clip');
   const screenEl = el('tv-screen');
   const idleEl = el('tv-idle');
@@ -101,16 +110,21 @@ export function setupVideo({ act, onExpand }) {
 
   const setFeedback = (text) => { feedback.textContent = text || ''; };
   const track = () => current?.current || null;
+  const now = () => Date.now() + clockOffset;
   const duration = () => {
+    if (native && !native.hidden && Number.isFinite(native.duration) && native.duration > 0) {
+      return native.duration;
+    }
     const d = Number(track()?.duration);
     return Number.isFinite(d) && d > 0 ? d : 0;
   };
   const position = () => {
     const cur = current?.current;
     if (!cur) return 0;
-    // Unclamped room-clock position: may run a little past the duration so the
-    // end-of-video tick can hand over to the next queued video.
-    return Math.max(0, current.position + (current.playing ? (Date.now() - receivedAt) / 1000 : 0));
+    // Room-clock position derived from the server's timestamp, not each
+    // viewer's local clock, so network RTT differences do not become drift.
+    // Unclamped: may run slightly past duration so the tick can advance.
+    return Math.max(0, current.position + (current.playing ? (now() - receivedAt) / 1000 : 0));
   };
 
   function setExpanded(on) {
@@ -126,12 +140,13 @@ export function setupVideo({ act, onExpand }) {
   function paintScreen() {
     const cur = track();
     const playing = !!(cur && current.playing);
-    tapEl.hidden = !(coarse && !unlocked && playing && !expanded);
+    tapEl.hidden = !(playing && !expanded && (autoplayBlocked || (coarse && !unlocked)));
     if (!cur) {
       idleEl.hidden = false;
       pausedEl.hidden = true;
       loadingEl.hidden = true;
       frame.hidden = true;
+      native.hidden = true;
       return;
     }
     idleEl.hidden = true;
@@ -139,27 +154,106 @@ export function setupVideo({ act, onExpand }) {
       pausedEl.hidden = false;
       loadingEl.hidden = true;
       frame.hidden = true;
+      native.hidden = true;
       return;
     }
     pausedEl.hidden = true;
     loadingEl.hidden = !loading;
-    frame.hidden = false;
+    frame.hidden = !!cur.direct;
+    native.hidden = !cur.direct;
   }
 
   function destroyFrame() {
     loadedTrackId = 0;
     frameStart = 0;
     loading = false;
+    autoplayBlocked = false;
+    clearTimeout(alignTimer);
+    alignTimer = 0;
+    if (native) { native.pause(); native.hidden = true; }
     if (frame.getAttribute('src') && frame.getAttribute('src') !== 'about:blank') {
       frame.src = 'about:blank';
     }
     frame.hidden = true;
   }
 
-  function loadFrame(cur, startAt) {
+  /* Native <video> path for direct media links: seek directly to the room
+     clock without reloading the resource, so sync stays under ~0.6s. */
+  let pendingSeek = 0;
+  function syncNative(pos) {
+    const cur = track();
+    if (!cur?.direct || !native) return;
+    if (native.dataset.src !== cur.direct) {
+      native.dataset.src = cur.direct;
+      native.src = cur.direct;
+      pendingSeek = pos;
+    }
+    native.hidden = false;
+    if (native.readyState >= 1) {
+      if (Math.abs(native.currentTime - pos) > 0.6) {
+        try { native.currentTime = pos; } catch (_) { pendingSeek = pos; }
+      }
+    } else {
+      pendingSeek = pos;
+    }
+    if (current?.playing) {
+      if (native.paused && !autoplayBlocked) {
+        const p = native.play();
+        if (p && p.catch) p.catch(() => {
+          if (autoplayBlocked) return;
+          autoplayBlocked = true;
+          loading = false;
+          paintScreen();
+          render();
+        });
+      }
+    } else if (!native.paused) native.pause();
+  }
+
+  function scheduleAlign() {
+    clearTimeout(alignTimer);
+    if (!current?.playing || track()?.direct || alignPass >= 2) return;
+    alignTimer = setTimeout(() => {
+      alignTimer = 0;
+      const cur = track();
+      if (!cur || cur.direct || !current?.playing || cur.id !== loadedTrackId) return;
+      // B站 iframe takes 1-3s to start; one startup seek pins it to the room.
+      if (Math.abs(position() - frameStart) >= 0.9 && now() - lastLoadAt >= 1100 && alignPass < 2) {
+        loadFrame(cur, position(), true);
+      }
+    }, 1200);
+  }
+
+  function maybeAlign() {
+    const cur = track();
+    if (!cur?.direct && cur && current?.playing && cur.id === loadedTrackId
+      && now() - lastLoadAt >= 4500
+      && Math.abs(position() - frameStart) >= 1.6) {
+      loadFrame(cur, position(), true);
+    }
+  }
+
+  function loadFrame(cur, startAt, align = false) {
     const at = Math.max(0, startAt);
+    if (cur.direct) {
+      clearTimeout(alignTimer);
+      alignTimer = 0;
+      if (frame.getAttribute('src') && frame.getAttribute('src') !== 'about:blank') frame.src = 'about:blank';
+      frame.hidden = true;
+      loadedTrackId = cur.id;
+      frameStart = at;
+      lastLoadAt = now();
+      loading = true;
+      syncNative(at);
+      paintScreen();
+      return;
+    }
+    if (native) { native.pause(); native.hidden = true; }
     loadedTrackId = cur.id;
     frameStart = at;
+    lastLoadAt = now();
+    if (cur.id !== alignTrack) { alignTrack = cur.id; alignPass = 0; }
+    alignPass = align ? alignPass + 1 : 0;
     loading = true;
     const url = embedUrl(cur, at);
     if (frame.getAttribute('src') === url) {
@@ -171,13 +265,20 @@ export function setupVideo({ act, onExpand }) {
     loadingEl.hidden = false;
     pausedEl.hidden = true;
     idleEl.hidden = true;
+    scheduleAlign();
   }
 
   function apply(video) {
     const prev = current;
     const prevPos = position();
+    const serverNow = Number(video?.serverNow);
+    if (Number.isFinite(serverNow)) {
+      const sample = serverNow - Date.now();
+      clockOffset = clockReady ? clockOffset * 0.65 + sample * 0.35 : sample;
+      clockReady = true;
+    }
     current = video && Array.isArray(video.list) ? video : null;
-    receivedAt = Date.now();
+    receivedAt = now();
     setFeedback('');
     const cur = track();
     if (!cur) {
@@ -192,14 +293,17 @@ export function setupVideo({ act, onExpand }) {
     const sameTrack = prev?.current && prev.current.id === cur.id;
     const jump = !sameTrack
       || prev.playing !== current.playing
-      || Math.abs(nowPos - prevPos) > 2.2;
+      || Math.abs(nowPos - prevPos) > 1.0;
+    if (!sameTrack || (!prev.playing && current.playing)) endedFor = 0;
     if (!current.playing) {
       destroyFrame();
-    } else if (jump || !loadedTrackId || loadedTrackId !== cur.id) {
+    } else if (jump || loadedTrackId !== cur.id) {
       loadFrame(cur, nowPos);
-    } else if (Math.abs(position() - frameStart) > 4.5) {
+    } else if (cur.direct) {
+      syncNative(nowPos);
+    } else if (now() - lastLoadAt >= 4500 && Math.abs(nowPos - frameStart) >= 1.6) {
       // Drift after a long stall: quietly re-align the picture with the room clock.
-      loadFrame(cur, nowPos);
+      loadFrame(cur, nowPos, true);
     }
     paintScreen();
     render();
@@ -214,8 +318,10 @@ export function setupVideo({ act, onExpand }) {
   }
 
   function noteText() {
-    if (!track()) return '在下面贴一个 B 站视频链接，或双击房间里的电视机；放映单和进度会同步给房间里的每个人。';
-    return '双击电视机播放或暂停；拖动进度条会让所有人一起跳转。画面被挡住或看不清时，点 ⛶ 放大。VIP、付费或仅限 App 的视频可能无法播放。';
+    if (!track()) return '贴 B 站链接或 .mp4 / .webm 直链，双击房间里的电视机播放；放映单和进度会同步给房间里的每个人。';
+    return track().direct
+      ? '直链由浏览器原生播放器播放，进度按房间时钟精确同步；拖动进度条会让所有人一起跳转。'
+      : '双击电视机播放或暂停；拖动进度条会让所有人一起跳转。B 站 iframe 起播会有少量延迟，已自动按房间时钟对齐；VIP、付费或仅限 App 的视频可能无法播放。';
   }
 
   function render() {
@@ -291,7 +397,7 @@ export function setupVideo({ act, onExpand }) {
 
   function submitUrl(playNow) {
     const url = urlInput.value.trim();
-    if (!url) { setFeedback('先贴一个 B 站视频链接'); urlInput.focus(); return; }
+    if (!url) { setFeedback('先贴一个 B 站链接或 .mp4 / .webm 直链'); urlInput.focus(); return; }
     const title = nameInput.value.trim();
     run(async () => {
       const res = await act('add', { url, title });
@@ -307,16 +413,46 @@ export function setupVideo({ act, onExpand }) {
     loading = false;
     paintScreen();
     render();
+    scheduleAlign();
   });
+
+  if (native) {
+    native.addEventListener('loadedmetadata', () => {
+      if (pendingSeek > 0 && Number.isFinite(native.duration)) {
+        try { native.currentTime = Math.min(pendingSeek, native.duration); } catch (_) {}
+        pendingSeek = 0;
+      }
+    });
+    const ready = () => {
+      autoplayBlocked = false;
+      if (!loading) return;
+      loading = false;
+      paintScreen();
+      render();
+    };
+    native.addEventListener('canplay', ready);
+    native.addEventListener('playing', ready);
+    native.addEventListener('ended', () => {
+      const cur = track();
+      if (cur?.direct && endedFor !== cur.id) {
+        endedFor = cur.id;
+        run(() => act('next', { from: cur.id }), true);
+      }
+    });
+  }
 
   /* First user gesture anywhere unlocks autoplay: restart the current video
      inside the gesture so the browser allows sound. The hint overlay then
      goes away for the rest of the session. */
   document.addEventListener('pointerdown', () => {
-    if (unlocked) return;
+    if (unlocked && !autoplayBlocked) return;
     unlocked = true;
+    autoplayBlocked = false;
     const cur = track();
-    if (cur && current?.playing) loadFrame(cur, position());
+    if (cur && current?.playing) {
+      if (cur.direct) syncNative(position());
+      else loadFrame(cur, position());
+    }
     paintScreen();
     render();
   }, true);
@@ -359,6 +495,11 @@ export function setupVideo({ act, onExpand }) {
       if (!seeking && dur > 0) {
         seekEl.value = String(Math.min(pos, dur));
         curEl.textContent = fmtTime(Math.min(pos, dur));
+      }
+      if (cur.direct) syncNative(pos);
+      if (now() - lastDriftCheck >= 3000) {
+        lastDriftCheck = now();
+        maybeAlign();
       }
       if (dur > 0 && pos >= dur + 2.5 && endedFor !== cur.id) {
         endedFor = cur.id;
@@ -417,7 +558,9 @@ export function setupVideo({ act, onExpand }) {
         by: cur?.by || '',
         id: cur?.id || 0,
         listLength: current?.list?.length || 0,
-        list: (current?.list || []).map((t) => ({ id: t.id, title: t.title, by: t.by, bvid: t.bvid, duration: t.duration })),
+        list: (current?.list || []).map((t) => ({ id: t.id, title: t.title, by: t.by, bvid: t.bvid, direct: t.direct, duration: t.duration })),
+        direct: cur?.direct || '',
+        clockOffset: Math.round(clockOffset),
         playing: !!current?.playing && !!cur,
         position: Math.round(position() * 10) / 10,
         duration: duration(),
@@ -425,6 +568,9 @@ export function setupVideo({ act, onExpand }) {
         expanded,
         frameSrc: frame.getAttribute('src') || '',
         frameHidden: frame.hidden,
+        nativeHidden: native.hidden,
+        nativeCurrentTime: native.currentTime,
+        nativePaused: native.paused,
       };
     },
   };

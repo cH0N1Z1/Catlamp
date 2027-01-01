@@ -1205,7 +1205,7 @@ function toggleVideoByTv() {
   if (!videoCtl || !studyApi) return;
   const st = videoCtl.state;
   if (!st.listLength) {
-    showHint('放映单还是空的，先加个 B 站视频吧');
+    showHint('放映单还是空的，先贴一个视频链接吧');
     studyApi.openSheet('video');
     return;
   }
