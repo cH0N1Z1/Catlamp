@@ -1577,9 +1577,9 @@ const sweeper = setInterval(() => {
 }, 5000);
 sweeper.unref();
 
-// Keep every client's video clock pinned to the server's clock. Without this,
-// a single broadcast followed by local Date.now() drift lets viewers slowly
-// fall out of sync (especially when their iframe starts seconds later).
+// Gently keep every client's video clock pinned to the server's clock. This is
+// only a clock offset calibration — clients never reload the player on these
+// ticks — so a 5s cadence is plenty and keeps room traffic low.
 const videoClock = setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
@@ -1588,7 +1588,7 @@ const videoClock = setInterval(() => {
     for (const p of room.players.values()) if (p.res) { connected = true; break; }
     if (connected) broadcastVideo(room);
   }
-}, 2000);
+}, 5000);
 videoClock.unref();
 
 // Periodic snapshot: survives crashes / hard kills without waiting for SIGTERM.

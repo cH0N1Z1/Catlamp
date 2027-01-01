@@ -164,12 +164,21 @@ async function main() {
     const added = await actRoom(sessionA,"add", { url: "https://www.bilibili.com/video/BV1xx411c7mD", title: "同步测试" });
     check("加入 B 站视频", added.status === 200 && added.data.video.list.length === 1);
     await actRoom(sessionA,"play", { id: added.data.id });
+    await waitFor(A, "__scene.getVideo().playing === true", "A receives play");
     await waitFor(B, "__scene.getVideo().playing === true", "B receives play");
-    await sleep(5200);
+    const srcA0 = await evalJs(A, "return __scene.getVideo().frameSrc");
+    const srcB0 = await evalJs(B, "return __scene.getVideo().frameSrc");
+    await sleep(11200);
     const events = await evalJs(A, "return window.__videoEvents");
     const clocked = events.filter(e => Number.isFinite(e.video?.serverNow));
-    check("服务端每 2 秒持续广播视频时钟",
-      clocked.length >= 3, `收到 ${clocked.length} 次 video 时钟广播`);
+    check("服务端持续广播视频时钟（5 秒节拍）",
+      clocked.length >= 2, `收到 ${clocked.length} 次 video 时钟广播`);
+    const reloadA = await evalJs(A, "return __scene.getVideo()");
+    const reloadB = await evalJs(B, "return __scene.getVideo()");
+    check("周期时钟同步不会重载 iframe（不暂停/重播）",
+      reloadA.reloads === 1 && reloadB.reloads === 1
+      && reloadA.frameSrc === srcA0 && reloadB.frameSrc === srcB0,
+      `A reloads=${reloadA.reloads}, B reloads=${reloadB.reloads}`);
     const stA = await evalJs(A, "return __scene.getVideo()");
     const stB = await evalJs(B, "return __scene.getVideo()");
     check("时钟偏差 5 秒的客户端被校准", Math.abs(stB.clockOffset + 5000) < 400 && Math.abs(stA.clockOffset) < 400,
@@ -195,8 +204,14 @@ async function main() {
     }
     // Headless Chromium suspends media in background tabs; keep A active.
     await A.send("Page.bringToFront");
-    await waitFor(A, "document.getElementById('tv-native').readyState >= 1", "A native metadata", 100);
-    await waitFor(B, "document.getElementById('tv-native').readyState >= 1", "B native metadata", 100);
+    // The public test MP4 occasionally drops a connection; retry load once.
+    for (const cdp of [A, B]) {
+      try { await waitFor(cdp, "document.getElementById('tv-native').readyState >= 1", "native metadata", 80); }
+      catch (_) {
+        await evalJs(cdp, "$('tv-native').load(); $('tv-native').play().catch(()=>{});");
+        await waitFor(cdp, "document.getElementById('tv-native').readyState >= 1", "native metadata retry", 80);
+      }
+    }
     await sleep(1200);
     const probeNative = `(() => { const v=document.getElementById('tv-native'); return { st:__scene.getVideo(), hidden:v.hidden, src:v.src, currentTime:v.currentTime, paused:v.paused, readyState:v.readyState, networkState:v.networkState, duration:v.duration, err:v.error && v.error.code }; })()`;
     const dA = await evalJs(A, "return " + probeNative);

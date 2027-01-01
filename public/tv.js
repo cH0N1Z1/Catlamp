@@ -60,11 +60,9 @@ export function setupVideo({ act, onExpand }) {
   let clockReady = false;
   let loadedTrackId = 0;
   let frameStart = 0;       // room position we handed to the active player
-  let lastLoadAt = 0;
-  let alignPass = 0;        // bounded startup re-alignments for B站 iframe latency
-  let alignTrack = 0;
-  let alignTimer = 0;
-  let lastDriftCheck = 0;
+  let reloads = 0;          // iframe loads; should only happen on real state changes
+  let lastNativeSeek = 0;
+  let nativeAlignAt = 0;    // one-shot startup alignment deadline
   let loading = false;
   let busy = false;
   let seeking = false;
@@ -110,6 +108,17 @@ export function setupVideo({ act, onExpand }) {
 
   const setFeedback = (text) => { feedback.textContent = text || ''; };
   const track = () => current?.current || null;
+  const sameList = (a, b) => {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i], y = b[i];
+      if (x.id !== y.id || x.title !== y.title || x.by !== y.by
+        || x.bvid !== y.bvid || x.aid !== y.aid || x.page !== y.page
+        || x.direct !== y.direct || x.duration !== y.duration) return false;
+    }
+    return true;
+  };
   const now = () => Date.now() + clockOffset;
   const duration = () => {
     if (native && !native.hidden && Number.isFinite(native.duration) && native.duration > 0) {
@@ -166,10 +175,10 @@ export function setupVideo({ act, onExpand }) {
   function destroyFrame() {
     loadedTrackId = 0;
     frameStart = 0;
+    nativeAlignAt = 0;
+    lastNativeSeek = 0;
     loading = false;
     autoplayBlocked = false;
-    clearTimeout(alignTimer);
-    alignTimer = 0;
     if (native) { native.pause(); native.hidden = true; }
     if (frame.getAttribute('src') && frame.getAttribute('src') !== 'about:blank') {
       frame.src = 'about:blank';
@@ -178,20 +187,26 @@ export function setupVideo({ act, onExpand }) {
   }
 
   /* Native <video> path for direct media links: seek directly to the room
-     clock without reloading the resource, so sync stays under ~0.6s. */
+     clock without reloading the resource. One forced alignment after startup
+     absorbs player latency; periodic corrections are rate-limited so a small
+     constant offset never turns into repeated seeks. */
   let pendingSeek = 0;
-  function syncNative(pos) {
+  function syncNative(pos, force = false) {
     const cur = track();
     if (!cur?.direct || !native) return;
     if (native.dataset.src !== cur.direct) {
       native.dataset.src = cur.direct;
       native.src = cur.direct;
+      nativeAlignAt = 0;
+      lastNativeSeek = 0;
       pendingSeek = pos;
     }
     native.hidden = false;
     if (native.readyState >= 1) {
-      if (Math.abs(native.currentTime - pos) > 0.6) {
-        try { native.currentTime = pos; } catch (_) { pendingSeek = pos; }
+      // Real state changes (track switch, play, seek) must not be delayed by
+      // the cooldown; only periodic drift correction is rate-limited.
+      if (force || (Math.abs(native.currentTime - pos) > 1.2 && now() - lastNativeSeek > 3000)) {
+        try { native.currentTime = pos; lastNativeSeek = now(); } catch (_) { pendingSeek = pos; }
       }
     } else {
       pendingSeek = pos;
@@ -210,50 +225,21 @@ export function setupVideo({ act, onExpand }) {
     } else if (!native.paused) native.pause();
   }
 
-  function scheduleAlign() {
-    clearTimeout(alignTimer);
-    if (!current?.playing || track()?.direct || alignPass >= 2) return;
-    alignTimer = setTimeout(() => {
-      alignTimer = 0;
-      const cur = track();
-      if (!cur || cur.direct || !current?.playing || cur.id !== loadedTrackId) return;
-      // B站 iframe takes 1-3s to start; one startup seek pins it to the room.
-      if (Math.abs(position() - frameStart) >= 0.9 && now() - lastLoadAt >= 1100 && alignPass < 2) {
-        loadFrame(cur, position(), true);
-      }
-    }, 1200);
-  }
-
-  function maybeAlign() {
-    const cur = track();
-    if (!cur?.direct && cur && current?.playing && cur.id === loadedTrackId
-      && now() - lastLoadAt >= 4500
-      && Math.abs(position() - frameStart) >= 1.6) {
-      loadFrame(cur, position(), true);
-    }
-  }
-
-  function loadFrame(cur, startAt, align = false) {
+  function loadFrame(cur, startAt) {
     const at = Math.max(0, startAt);
     if (cur.direct) {
-      clearTimeout(alignTimer);
-      alignTimer = 0;
       if (frame.getAttribute('src') && frame.getAttribute('src') !== 'about:blank') frame.src = 'about:blank';
       frame.hidden = true;
       loadedTrackId = cur.id;
       frameStart = at;
-      lastLoadAt = now();
       loading = true;
-      syncNative(at);
+      syncNative(at, true);
       paintScreen();
       return;
     }
     if (native) { native.pause(); native.hidden = true; }
     loadedTrackId = cur.id;
     frameStart = at;
-    lastLoadAt = now();
-    if (cur.id !== alignTrack) { alignTrack = cur.id; alignPass = 0; }
-    alignPass = align ? alignPass + 1 : 0;
     loading = true;
     const url = embedUrl(cur, at);
     if (frame.getAttribute('src') === url) {
@@ -261,11 +247,21 @@ export function setupVideo({ act, onExpand }) {
       frame.src = 'about:blank';
     }
     frame.src = url;
+    reloads++;
     frame.hidden = false;
     loadingEl.hidden = false;
     pausedEl.hidden = true;
     idleEl.hidden = true;
-    scheduleAlign();
+  }
+
+  function paintProgress() {
+    const cur = track();
+    const dur = duration();
+    if (!cur || !current?.playing || seeking || dur <= 0) return;
+    const pos = Math.min(position(), dur);
+    seekEl.value = String(pos);
+    curEl.textContent = fmtTime(pos);
+    durEl.textContent = fmtTime(dur);
   }
 
   function apply(video) {
@@ -291,6 +287,19 @@ export function setupVideo({ act, onExpand }) {
     }
     const nowPos = position();
     const sameTrack = prev?.current && prev.current.id === cur.id;
+    /* Periodic server clock snapshots carry no state change: only calibrate
+       the room clock and update the progress bar. Reloading a B站 iframe on
+       a timer pauses/buffers/restarts the picture every few seconds, because
+       we cannot read its real currentTime to tell elapsed time from drift. */
+    const clockTick = !!prev && sameTrack
+      && prev.playing === current.playing
+      && prev.index === current.index
+      && sameList(prev.list, current.list)
+      && Math.abs(nowPos - prevPos) < 0.6;
+    if (clockTick) {
+      paintProgress();
+      return;
+    }
     const jump = !sameTrack
       || prev.playing !== current.playing
       || Math.abs(nowPos - prevPos) > 1.0;
@@ -301,9 +310,6 @@ export function setupVideo({ act, onExpand }) {
       loadFrame(cur, nowPos);
     } else if (cur.direct) {
       syncNative(nowPos);
-    } else if (now() - lastLoadAt >= 4500 && Math.abs(nowPos - frameStart) >= 1.6) {
-      // Drift after a long stall: quietly re-align the picture with the room clock.
-      loadFrame(cur, nowPos, true);
     }
     paintScreen();
     render();
@@ -321,7 +327,7 @@ export function setupVideo({ act, onExpand }) {
     if (!track()) return '贴 B 站链接或 .mp4 / .webm 直链，双击房间里的电视机播放；放映单和进度会同步给房间里的每个人。';
     return track().direct
       ? '直链由浏览器原生播放器播放，进度按房间时钟精确同步；拖动进度条会让所有人一起跳转。'
-      : '双击电视机播放或暂停；拖动进度条会让所有人一起跳转。B 站 iframe 起播会有少量延迟，已自动按房间时钟对齐；VIP、付费或仅限 App 的视频可能无法播放。';
+      : '双击电视机播放或暂停；拖动进度条会让所有人一起跳转。放映中不会反复重载画面，B 站起播可能有几秒延迟；VIP、付费或仅限 App 的视频可能无法播放。';
   }
 
   function render() {
@@ -413,7 +419,6 @@ export function setupVideo({ act, onExpand }) {
     loading = false;
     paintScreen();
     render();
-    scheduleAlign();
   });
 
   if (native) {
@@ -425,6 +430,7 @@ export function setupVideo({ act, onExpand }) {
     });
     const ready = () => {
       autoplayBlocked = false;
+      if (!nativeAlignAt && !native.paused) nativeAlignAt = now() + 1200;
       if (!loading) return;
       loading = false;
       paintScreen();
@@ -450,7 +456,7 @@ export function setupVideo({ act, onExpand }) {
     autoplayBlocked = false;
     const cur = track();
     if (cur && current?.playing) {
-      if (cur.direct) syncNative(position());
+      if (cur.direct) syncNative(position(), true);
       else loadFrame(cur, position());
     }
     paintScreen();
@@ -492,14 +498,11 @@ export function setupVideo({ act, onExpand }) {
     if (current.playing) {
       const pos = position();
       const dur = duration();
-      if (!seeking && dur > 0) {
-        seekEl.value = String(Math.min(pos, dur));
-        curEl.textContent = fmtTime(Math.min(pos, dur));
-      }
-      if (cur.direct) syncNative(pos);
-      if (now() - lastDriftCheck >= 3000) {
-        lastDriftCheck = now();
-        maybeAlign();
+      paintProgress();
+      if (cur.direct) {
+        const forceAlign = nativeAlignAt > 0 && now() >= nativeAlignAt;
+        if (forceAlign) nativeAlignAt = 0;
+        syncNative(pos, forceAlign);
       }
       if (dur > 0 && pos >= dur + 2.5 && endedFor !== cur.id) {
         endedFor = cur.id;
@@ -568,6 +571,7 @@ export function setupVideo({ act, onExpand }) {
         expanded,
         frameSrc: frame.getAttribute('src') || '',
         frameHidden: frame.hidden,
+        reloads,
         nativeHidden: native.hidden,
         nativeCurrentTime: native.currentTime,
         nativePaused: native.paused,
