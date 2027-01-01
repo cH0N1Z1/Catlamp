@@ -444,13 +444,24 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
   #fireworks { padding: 12px 11px; }
 }
 
-/* Room TV: panel + DOM screen overlay projected onto the 3D television */
+/* Room TV: panel + DOM screen overlay projected onto the 3D television.
+   The outer clip layer pins the compositor to the exact projected screen
+   quad, so an iframe can never spill across walls at oblique angles. */
+#tv-clip {
+  position: fixed; inset: 0; z-index: 4;
+  pointer-events: none; overflow: hidden;
+  clip-path: none;
+}
+#tv-clip[hidden] { display: none !important; }
+body.tv-expanded #tv-clip { clip-path: none !important; z-index: 40; }
 #tv-screen {
   position: fixed; left: 0; top: 0; width: 960px; height: 540px;
   transform-origin: 0 0; z-index: 4; overflow: hidden;
   background: #0d161d; border-radius: 2px;
-  box-shadow: 0 6px 22px rgba(18, 24, 30, .22);
   pointer-events: none; user-select: none;
+}
+#tv-screen.expanded {
+  box-shadow: 0 0 0 2px #1b242b, 0 30px 90px rgba(0, 0, 0, .6), 0 0 0 100vmax rgba(20, 16, 14, .55);
 }
 #tv-screen[hidden] { display: none; }
 #tv-screen iframe {

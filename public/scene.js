@@ -1306,7 +1306,31 @@ function launchSkyFireworkAt(cx, cy) {
 
 const tvCorner = new THREE.Vector3();
 const tvCamPos = new THREE.Vector3();
-/* Project the TV screen's 3D quad into viewport pixels for the DOM overlay. */
+const tvRay = new THREE.Raycaster();
+const tvDir = new THREE.Vector3();
+const tvSample = new THREE.Vector3();
+const tvOrigin = new THREE.Vector3();
+
+function tvHull(points) {
+  const pts = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [], upper = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+
+/* Project the TV screen's 3D quad into viewport pixels for the DOM overlay,
+   and clip away any part hidden behind 3D furniture (DOM layers cannot be
+   depth-tested by WebGL, so the clip polygon restores correct occlusion). */
 function updateTvScreen() {
   if (!videoCtl || !furniture) return;
   const corners = furniture.getScreenCorners?.('tv');
@@ -1338,7 +1362,39 @@ function updateTvScreen() {
       y: rect.top + ((1 - tvCorner.y) / 2) * rect.height,
     });
   }
-  videoCtl.placeScreen(pts, true);
+
+  // 3x3 visibility probe: raycast from the orthographic camera toward each
+  // sample point against opaque furniture, then clip the DOM layer to the
+  // visible cells so nothing bleeds through a bookshelf or chair.
+  camera.getWorldDirection(tvDir);
+  const occluders = furniture.occluders?.() || [];
+  const clipPts = [];
+  let allVisible = true;
+  const uv = [1 / 6, 1 / 2, 5 / 6];
+  for (const u of uv) for (const v of uv) {
+    // corners order: TL, TR, BR, BL
+    tvSample.set(
+      (1 - u) * (1 - v) * corners[0].x + u * (1 - v) * corners[1].x + u * v * corners[2].x + (1 - u) * v * corners[3].x,
+      (1 - u) * (1 - v) * corners[0].y + u * (1 - v) * corners[1].y + u * v * corners[2].y + (1 - u) * v * corners[3].y,
+      (1 - u) * (1 - v) * corners[0].z + u * (1 - v) * corners[1].z + u * v * corners[2].z + (1 - u) * v * corners[3].z,
+    );
+    tvOrigin.copy(tvSample).addScaledVector(tvDir, -40);
+    tvRay.set(tvOrigin, tvDir);
+    tvRay.near = 0;
+    tvRay.far = 39.94;
+    const blocked = occluders.length && tvRay.intersectObjects(occluders, false).length > 0;
+    if (blocked) { allVisible = false; continue; }
+    const du = 1 / 6, dv = 1 / 6;
+    for (const su of [u - du, u + du]) for (const sv of [v - dv, v + dv]) {
+      const cu = Math.max(0, Math.min(1, su)), cv = Math.max(0, Math.min(1, sv));
+      clipPts.push({
+        x: (1 - cu) * (1 - cv) * pts[0].x + cu * (1 - cv) * pts[1].x + cu * cv * pts[2].x + (1 - cu) * cv * pts[3].x,
+        y: (1 - cu) * (1 - cv) * pts[0].y + cu * (1 - cv) * pts[1].y + cu * cv * pts[2].y + (1 - cu) * cv * pts[3].y,
+      });
+    }
+  }
+  if (!clipPts.length) { videoCtl.placeScreen(null, false); return; }
+  videoCtl.placeScreen(pts, true, allVisible ? pts : tvHull(clipPts));
 }
 
 function toggleMusicByPlayer() {
@@ -2124,7 +2180,7 @@ function init() {
     if (furniture.updateLamp(dt)) dirty = true;
     if (furniture.updatePlayer(dt)) dirty = true;
     if (effects) {
-      const rec = furniture.getItem('recordPlayer');
+      const rec = furniture.getItemByType('recordPlayer');
       const mst = musicCtl?.state;
       const cs = animals?.getState('cat');
       const notes = rec ? {
@@ -2228,6 +2284,10 @@ window.__scene = {
   getEffects() {
     return effects ? effects.debug() : null;
   },
+  getCamera() { return camera; },
+  getScreenCorners(id) { return furniture ? furniture.getScreenCorners(id) : null; },
+  getFurnitureItem(id) { return furniture ? furniture.getItem(id) : null; },
+  getOccluderCount() { return furniture ? furniture.occluders().length : 0; },
   getVisualBounds() {
     const out = {};
     if (!furniture) return out;

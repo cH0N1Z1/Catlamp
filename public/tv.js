@@ -74,6 +74,7 @@ export function setupVideo({ act, onExpand }) {
   let unlocked = !coarse;
 
   const frame = el('tv-frame');
+  const clipEl = el('tv-clip');
   const screenEl = el('tv-screen');
   const idleEl = el('tv-idle');
   const pausedEl = el('tv-paused');
@@ -114,6 +115,7 @@ export function setupVideo({ act, onExpand }) {
 
   function setExpanded(on) {
     expanded = !!on;
+    if (clipEl) clipEl.style.clipPath = 'none';
     screenEl.classList.toggle('expanded', expanded);
     exitBtn.hidden = !expanded;
     document.body.classList.toggle('tv-expanded', expanded);
@@ -372,21 +374,32 @@ export function setupVideo({ act, onExpand }) {
     apply,
     toggle,
     setExpanded,
-    /* Place the DOM overlay over the projected TV screen quad. */
-    placeScreen(points, visible) {
+    /* Place the DOM overlay over the projected TV screen quad. `clipPoints`
+       is the visible (unoccluded) part of that quad in viewport pixels. */
+    placeScreen(points, visible, clipPoints) {
       if (!screenEl) return;
       if (expanded) {
+        if (clipEl) clipEl.style.clipPath = 'none';
+        if (clipEl?.hidden) clipEl.hidden = false;
         if (screenEl.hidden) screenEl.hidden = false;
         return;
       }
       if (!visible || !points) {
         if (!screenEl.hidden) screenEl.hidden = true;
+        if (clipEl && !clipEl.hidden) clipEl.hidden = true;
         return;
       }
       const transform = quadMatrix(points, 960, 540);
       if (!transform) {
         if (!screenEl.hidden) screenEl.hidden = true;
+        if (clipEl && !clipEl.hidden) clipEl.hidden = true;
         return;
+      }
+      const poly = (clipPoints && clipPoints.length >= 3 ? clipPoints : points)
+        .map((p) => `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`).join(',');
+      if (clipEl) {
+        clipEl.style.clipPath = `polygon(${poly})`;
+        if (clipEl.hidden) clipEl.hidden = false;
       }
       if (screenEl.hidden) screenEl.hidden = false;
       if (transform !== lastTransform) {

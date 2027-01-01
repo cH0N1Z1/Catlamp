@@ -4,8 +4,23 @@ import {walls,floors,finish} from './finishes.mjs';
 const el=id=>document.getElementById(id);
 const key=theme=>'lamp.plan.v1.'+theme;
 const isTv=id=>!!id && baseId(id)==='tv';
-// 功能家具是房间的永久装置:可以拖动重摆,但不能复制或删除。
-const isFixture=id=>!!id && ['tv','recordPlayer'].includes(baseId(id));
+// 电视机挂墙摆放：墙决定朝向，不能自由旋转；所有家具（含电视/唱片机）都可添加和回收。
+function wallSnap(p, floor) {
+  const walls=[
+    {...tvWall(0), ry:0}, {...tvWall(Math.PI), ry:Math.PI},
+    {...tvWall(Math.PI/2), ry:Math.PI/2}, {...tvWall(-Math.PI/2), ry:-Math.PI/2},
+  ];
+  let best=null, bd=Infinity;
+  for(const w of walls) {
+    const d=Math.abs((w.axis==='z'?floor.z:floor.x)-w.v);
+    if(d<bd){bd=d;best=w;}
+  }
+  const raw=best.axis==='z'?floor.x:floor.z;
+  const along=Math.max(-best.max,Math.min(best.max,snapped(Math.max(-best.max,Math.min(best.max,raw)))));
+  if(best.axis==='z'){p.x=along;p.z=best.v;}else{p.x=best.v;p.z=along;}
+  p.ry=best.ry;
+  return p;
+}
 const files=[];
 export async function loadModels() {
   try {
@@ -52,12 +67,11 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     const piece=current();
     mark(piece?.id);
     el('undo').disabled=!history.length;
-    // Fixture furniture (TV, record player) can be moved but not duplicated or
-    // removed; only the wall TV can't rotate (its wall decides the facing).
-    const fixed=isFixture(piece?.id);
+    // Any piece (including TV and record player) can be stored or copied.
+    // The wall TV's facing is decided by the wall it snaps to, not by Q/E.
     el('turn').disabled=!piece || isTv(piece?.id);
-    el('store').disabled=el('copy').disabled=!piece || fixed;
-    note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具(含电视机与唱片机)，或选家具后点地面');
+    el('store').disabled=el('copy').disabled=!piece;
+    note(piece?spec(id).label+' · 拖动摆放，Q / E 旋转':'拖动家具，或选家具后点地面');
   }
   function render() {
     draw(layout(theme,draft.pieces));
@@ -78,8 +92,8 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     select('');
     pending={id:makeId(base),ry:ry??0};
     picker.value=base;
-    el('turn').disabled=false;
-    note('点空地放置'+spec(base).label+' · Q / E 旋转');
+    el('turn').disabled=isTv(base);
+    note('点'+(isTv(base)?'墙边':'空地')+'放置'+spec(base).label+(isTv(base)?'':' · Q / E 旋转'));
     picker.blur();
   }
   const replacePiece=piece=>byId(piece.id)
@@ -92,7 +106,9 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
       ghost.show(null);
       return;
     }
-    const piece={...pending,x:snapped(floor.x),z:snapped(floor.z)};
+    const piece=isTv(pending.id)
+      ? wallSnap({...pending}, floor)
+      : {...pending,x:snapped(floor.x),z:snapped(floor.z)};
     if(cursor && cursor.x===piece.x && cursor.z===piece.z && cursor.ry===piece.ry)return;
     cursor=piece;
     let error='';
@@ -115,21 +131,7 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     const p=drag.piece;
     if(isTv(p.id)) {
       // Slide along the nearest wall; the screen always faces the room.
-      const fx=floor.x+drag.dx, fz=floor.z+drag.dz;
-      const walls=[
-        {...tvWall(0), ry:0}, {...tvWall(Math.PI), ry:Math.PI},
-        {...tvWall(Math.PI/2), ry:Math.PI/2}, {...tvWall(-Math.PI/2), ry:-Math.PI/2},
-      ];
-      let best=null, bd=Infinity;
-      for(const w of walls) {
-        const d=Math.abs((w.axis==='z'?fz:fx)-w.v);
-        if(d<bd){bd=d;best=w;}
-      }
-      const raw=best.axis==='z'?fx:fz;
-      // snapped() can round past the wall end, so clamp again after snapping.
-      const along=Math.max(-best.max,Math.min(best.max,snapped(Math.max(-best.max,Math.min(best.max,raw)))));
-      if(best.axis==='z'){p.x=along;p.z=best.v;}else{p.x=best.v;p.z=along;}
-      p.ry=best.ry;
+      wallSnap(p, {x:floor.x+drag.dx, z:floor.z+drag.dz});
     } else {
       p.x=snapped(floor.x+drag.dx);
       p.z=snapped(floor.z+drag.dz);
@@ -184,7 +186,7 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
     draft={pieces:savedPlan(theme),decor:savedDecor(theme)};
     history=[];
     items=catalog(theme,files);
-    picker.replaceChildren(new Option('＋ 添加家具',''),...items.filter(i=>!['bookshelf2','cushion2','recordPlayer','tv'].includes(i.id)).map(i=>new Option(i.label,i.id)));
+    picker.replaceChildren(new Option('＋ 添加家具',''),...items.filter(i=>!['bookshelf2','cushion2'].includes(i.id)).map(i=>new Option(i.label,i.id)));
     document.body.classList.add('editing');
     el('editor').hidden=false;
     el('palettes').hidden=true;
@@ -238,7 +240,10 @@ export function setupEditor({getTheme,draw,mark,hint,validPaths,preview,decorate
       if(id && !pending)return select(owner(id));
       const p=pending||current();
       if(!p || !floor)return select('');
-      place({...p,x:snapped(floor.x),z:snapped(floor.z)});
+      const piece=isTv(p.id)
+        ? wallSnap({...p}, floor)
+        : {...p,x:snapped(floor.x),z:snapped(floor.z)};
+      place(piece);
     }
   };
 }

@@ -177,10 +177,14 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       const tex = canvasTexture(84, 56, (ctx, w, h) => drawRugTexture(ctx, w, h, theme));
       const material = new THREE.MeshStandardMaterial({
         map: tex, transparent: true, alphaTest: 0.5, roughness: 1, metalness: 0,
+        depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       });
       const mesh = plane(g, 5.6, 3.6, material, 0, 0.022, 0, { rx: -Math.PI / 2, cast: false });
       mesh.receiveShadow = true;
+      // Ground decals live below pet sprites: never cut a cat in half.
+      mesh.renderOrder = -1;
+      mesh.userData.noOcclude = true;
     },
 
     bed(g) {
@@ -237,6 +241,8 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       );
       halo.rotation.x = -Math.PI / 2;
       halo.position.set(0, 0.03, 0.78);
+      halo.renderOrder = -1;
+      halo.userData.noOcclude = true;
       halo.raycast = () => {};
       g.add(halo);
       lampRigs.push({ id:g.userData.id, shade, on:true, brightness:1, light, halo, baseIntensity: 8 * theme.lampPower });
@@ -259,6 +265,8 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       );
       halo.rotation.x = -Math.PI / 2;
       halo.position.set(0, 0.03, 0.35);
+      halo.renderOrder = -1;
+      halo.userData.noOcclude = true;
       halo.raycast = () => {};
       g.add(halo);
       lampRigs.push({ id:g.userData.id, shade, on:true, brightness:1, light, halo, baseIntensity: 9 * theme.lampPower });
@@ -345,8 +353,18 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     },
 
     cushion(g) {
-      cyl(g, 0.55, 0.58, 0.22, 12, mats.cushion, 0, 0.13, 0);
-      ball(g, 0.07, 6, 4, mats.accent, 0, 0.26, 0);
+      // Floor cushion belongs to the ground layer: no depth write so a cat
+      // standing near/behind it is never sliced in half from steep angles.
+      const mat = mats.cushion.clone();
+      mat.depthWrite = false;
+      const base = cyl(g, 0.55, 0.58, 0.22, 12, mat, 0, 0.13, 0);
+      const dotMat = mats.accent.clone();
+      dotMat.depthWrite = false;
+      const dot = ball(g, 0.07, 6, 4, dotMat, 0, 0.26, 0);
+      for (const m of [base, dot]) {
+        m.renderOrder = -1;
+        m.userData.noOcclude = true;
+      }
     },
 
     plant(g) {
@@ -438,6 +456,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       // dark glass panel (standby look; the DOM overlay sits exactly here)
       const screenMat = new THREE.MeshBasicMaterial({ color: '#101b22', toneMapped: false });
       const screen = plane(g, W, H, screenMat, 0, CY, 0.025, { cast: false });
+      screen.userData.noOcclude = true;
       // low-profile soundbar tucked under the screen
       box(g, 1.9, 0.1, 0.11, mats.dark, 0, CY - H / 2 - 0.13, 0.01);
       box(g, 1.7, 0.02, 0.02, mats.trim, 0, CY - H / 2 - 0.13, 0.07);
@@ -528,8 +547,10 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
 
   /** Four world-space corners of the TV screen (TL, TR, BR, BL) for overlays. */
   function getScreenCorners(id = 'tv') {
-    const rig = screenRigs.find((r) => r.id === id);
-    const item = rig && registry.get(id);
+    // Any TV copy (copy:N:tv) works as the room screen.
+    const want = String(id).replace(/^copy:[0-9]{1,3}:/, '');
+    const rig = screenRigs.find((r) => r.id === want || r.id.replace(/^copy:[0-9]{1,3}:/, '') === want);
+    const item = rig && registry.get(rig.id);
     if (!rig || !item || !item.visible) return null;
     const w = rig.width / 2, h = rig.height / 2;
     return [
@@ -647,6 +668,17 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       }));
     },
     getItem(id) { return registry.get(id) || null; },
+    getItemByType(type) {
+      for (const [id, g] of registry) if (g.userData.type === type && g.visible) return g;
+      return null;
+    },
+    occluders() {
+      const list = [];
+      root.traverse((o) => {
+        if (o.isMesh && !o.userData.noOcclude && o.visible) list.push(o);
+      });
+      return list;
+    },
     getApproach,
     getSurface,
     getSurfaceApproach,

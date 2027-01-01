@@ -16,6 +16,10 @@ export function catalog(theme, files) {
   }
   if (!list.some(i=>i.type==='desk')) list.push({...all.find(t=>t.type==='desk'),label:names.desk});
   if (!list.some(i=>i.type==='floorLamp')) list.push({...all.find(t=>t.type==='floorLamp'),id:'floorLamp',label:names.floorLamp});
+  // Functional furniture is ordinary furniture: always offered in the catalog.
+  for (const type of ['recordPlayer','tv']) {
+    if (!list.some(i=>i.type===type)) list.push({...all.find(t=>t.type===type),label:names[type]});
+  }
   for (const file of files) {
     const size = Math.min(4,Math.max(0.3,Number(models[file]?.size)||1.4));
     list.push({ id:'model:'+file, type:'model', file, label:models[file]?.name||file.slice(0,-4),
@@ -68,19 +72,6 @@ export function expandPlan(theme, plan, files) {
       }
     }
   }
-  // The record player is a fixed room fixture: always present at the theme's
-  // default spot, even for layouts saved before it existed.
-  if (!used.has('recordPlayer')) {
-    const def = layoutFor(theme).find(t => t.id === 'recordPlayer');
-    const spec = items.find(t => t.id === 'recordPlayer');
-    if (def && spec) result.push({ ...spec, id: 'recordPlayer', owner: 'recordPlayer' });
-  }
-  // The TV is a fixed room fixture too: always present, even for older saved layouts.
-  if (!used.has('tv')) {
-    const def = layoutFor(theme).find(t => t.id === 'tv');
-    const spec = items.find(t => t.id === 'tv');
-    if (def && spec) result.push({ ...spec, id: 'tv', owner: 'tv' });
-  }
   return result;
 }
 
@@ -89,7 +80,7 @@ export function expandPlan(theme, plan, files) {
 const fit = {
   bed:[1.58,1.94], desk:[1.8,0.78], stool:[0.56,0.56], bookshelf:[1.43,0.31],
   table:[0.82,0.82], plant:[0.46,0.46], armchair:[1.03,0.96], cushion:[0.58,0.58],
-  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.34,0.34], tv:[2.3,0.06],
+  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.77,0.64], tv:[2.3,0.06],
 };
 function bounds(item) {
   const [w,h] = fit[item.type] || [item.size/2,item.size/2];
