@@ -446,7 +446,16 @@ button:not(:disabled):not(.palette):active { transform:scale(.96); }
 
 /* Room TV: panel + DOM screen overlay projected onto the 3D television.
    The outer clip layer pins the compositor to the exact projected screen
-   quad, so an iframe can never spill across walls at oblique angles. */
+   quad, so an iframe can never spill across walls at oblique angles.
+   #fg is a second transparent WebGL layer stacked ABOVE the iframe: it
+   redraws only 3D geometry in front of the TV plane, giving true per-pixel
+   depth occlusion of walls, beams, curtains and furniture from any view. */
+#fg {
+  position: fixed; inset: 0; display: block;
+  width: 100vw; height: 100vh;
+  z-index: 5; pointer-events: none;
+}
+body.tv-expanded #fg { display: none; }
 #tv-clip {
   position: fixed; inset: 0; z-index: 4;
   pointer-events: none; overflow: hidden;

@@ -81,7 +81,7 @@ function drawPawTexture(ctx) {
 /*  builders                                                           */
 /* ------------------------------------------------------------------ */
 
-export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
+export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT, windowTex = null) {
   const M = (color, opts = {}) => new THREE.MeshStandardMaterial({
     color, roughness: 0.96, metalness: 0, ...opts,
   });
@@ -444,6 +444,35 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
       playerRigs.push({ id: g.userData.id, spin, playing: false, speed: 0 });
     },
 
+    window(g) {
+      // Wall-mounted pixel window with curtains; shares the room's live sky
+      // texture so day/night changes apply to every window copy.
+      const spec = g.userData.spec || {};
+      // The group is already positioned at the window's height (spec.y).
+      const w = spec.w ?? 2.75, h = spec.h ?? 2.15, y = 0;
+      const winMat = windowTex
+        ? new THREE.MeshBasicMaterial({ map: windowTex, toneMapped: false })
+        : new THREE.MeshBasicMaterial({ color: '#cfe6ee', toneMapped: false });
+      const curtainH = h * 1.19;
+      const curtainY = y - 0.03;
+      const rodY = y + h / 2 + 1.28;
+      plane(g, w, h, winMat, 0, y, -0.045, { cast: false });
+      box(g, w + 0.36, 0.20, 0.12, mats.trim, 0, y + h / 2 + 0.10, -0.07);
+      box(g, w + 0.36, 0.24, 0.14, mats.trim, 0, y - h / 2 - 0.10, -0.07);
+      box(g, 0.18, h + 0.4, 0.12, mats.trim, -(w / 2 + 0.28), y, -0.05);
+      box(g, 0.18, h + 0.4, 0.12, mats.trim, (w / 2 + 0.28), y, -0.05);
+      box(g, 0.08, h + 0.1, 0.08, mats.trimDark, 0, y, -0.01);
+      box(g, w + 0.1, 0.08, 0.08, mats.trimDark, 0, y, -0.01);
+      cyl(g, 0.06, 0.06, w + 1.0, 6, mats.woodDark, 0, rodY, 0.21, { rz: Math.PI / 2 });
+      ball(g, 0.1, 6, 4, mats.woodDark, -(w / 2 + 0.5), rodY, 0.21);
+      ball(g, 0.1, 6, 4, mats.woodDark, (w / 2 + 0.5), rodY, 0.21);
+      [-(w / 2 + 0.36), (w / 2 + 0.36)].forEach((center) => {
+        [-0.23, 0, 0.23].forEach((d, i) => {
+          box(g, 0.18, curtainH, 0.07, i % 2 ? mats.curtainFold : mats.curtain, center + d, curtainY, 0.21);
+        });
+      });
+    },
+
     tv(g) {
       // Wall-mounted bezel-less cinema screen (16:9), hung on the room wall and
       // facing +z. The video overlay maps onto this glass plane, so when a video
@@ -475,7 +504,7 @@ export function buildFurniture(scene, theme, layout = FURNITURE_LAYOUT) {
     if (!builder) return;
     const g = new THREE.Group();
     g.name = `furniture:${item.id}`;
-    g.userData = { id:item.id, type:item.type, owner:item.owner||item.id };
+    g.userData = { id:item.id, type:item.type, owner:item.owner||item.id, spec:item };
     g.position.set(item.x, item.y ?? 0, item.z);
     g.rotation.y = item.ry ?? 0;
     root.add(g);

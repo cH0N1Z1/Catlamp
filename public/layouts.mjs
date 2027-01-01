@@ -89,6 +89,29 @@ export function layoutFor(themeId) {
   return FURNITURE_LAYOUTS[themeId] || FURNITURE_LAYOUT;
 }
 
+/* Wall-mounted windows: now ordinary furniture that can be moved along any
+   wall, copied or stored away. These are each theme's default positions. */
+export const WINDOW_SPECS = {
+  rain:    { wall: 'left', a: -2.55, y: 4.28, w: 2.75, h: 2.15 },
+  lamp:    { wall: 'left', a: 2.2,   y: 4.35, w: 3.2,  h: 2.1 },
+  stars:   { wall: 'back', a: 0.2,   y: 4.05, w: 3.6,  h: 2.55 },
+  morning: { wall: 'left', a: 0.5,   y: 4.35, w: 3.4,  h: 2.2 },
+  shelf:   { wall: 'back', a: 3.7,   y: 4.55, w: 2.0,  h: 1.75 },
+};
+
+export function windowPlacement(themeId) {
+  const spec = WINDOW_SPECS[themeId] || WINDOW_SPECS.rain;
+  const left = spec.wall === 'left';
+  return {
+    id: 'window', type: 'window',
+    x: left ? -5.93 : spec.a,
+    z: left ? spec.a : -4.93,
+    ry: left ? Math.PI / 2 : 0,
+    y: spec.y, w: spec.w, h: spec.h,
+    approach: null,
+  };
+}
+
 /* Footprints are only used by the walkable-floor logic. Furniture still
    has no idea where the room is; scene.js asks for these obstacles. */
 /* Collision footprints matched to the visible ground-level silhouette of each

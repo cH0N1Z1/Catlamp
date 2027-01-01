@@ -1,11 +1,12 @@
 // Shared by browser and server. Plans contain only object IDs and transforms.
-import { layoutFor } from './layouts.mjs';
+import { layoutFor, windowPlacement } from './layouts.mjs';
 import { models } from './settings.mjs';
 
 const names = {
   bed:'小床', desk:'书桌与台灯', plant:'绿植', stool:'圆凳', armchair:'扶手椅',
   bookshelf:'书架', table:'茶几', telescope:'望远镜', floorLamp:'落地灯',
   box:'纸箱', rug:'地毯', cushion:'坐垫', recordPlayer:'唱片机', tv:'电视机',
+  window:'窗户',
 };
 export function catalog(theme, files) {
   const list = layoutFor(theme).filter(t => !['deskDecor','lamp'].includes(t.type))
@@ -20,6 +21,8 @@ export function catalog(theme, files) {
   for (const type of ['recordPlayer','tv']) {
     if (!list.some(i=>i.type===type)) list.push({...all.find(t=>t.type===type),label:names[type]});
   }
+  // The window is a wall piece too: placeable, movable, copyable, recyclable.
+  if (!list.some(i=>i.type==='window')) list.push({...windowPlacement(theme),label:names.window});
   for (const file of files) {
     const size = Math.min(4,Math.max(0.3,Number(models[file]?.size)||1.4));
     list.push({ id:'model:'+file, type:'model', file, label:models[file]?.name||file.slice(0,-4),
@@ -29,10 +32,16 @@ export function catalog(theme, files) {
 }
 
 export function originalPlan(theme) {
-  return layoutFor(theme).filter(t=>!['deskDecor','lamp'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry}));
+  const w = windowPlacement(theme);
+  return [
+    ...layoutFor(theme).filter(t=>!['deskDecor','lamp'].includes(t.type)).map(({id,x,z,ry})=>({id,x,z,ry})),
+    { id: w.id, x: w.x, z: w.z, ry: w.ry },
+  ];
 }
 
-// The wall-mounted TV may slide along any wall. Which wall a facing implies.
+export const isWallMounted = type => type === 'tv' || type === 'window';
+
+// Wall-mounted pieces (TV and window) may slide along any wall. Which wall a facing implies.
 function tvWall(ry) {
   const m = ((Math.round(ry/(Math.PI/2)) % 4) + 4) % 4;
   if (m === 0) return { axis:'z', v:-4.93, max:3.7 };
@@ -41,6 +50,7 @@ function tvWall(ry) {
   return { axis:'x', v:5.93, max:2.7 };
 }
 export { tvWall };
+export const wallAlongMax = (type, wall) => (type === 'window' ? wall.max - 0.7 : wall.max);
 
 export const baseId = id => id.replace(/^copy:[0-9]{1,3}:/,'');
 export const snapped = n => Math.round(n*4)/4;
@@ -57,7 +67,7 @@ export function expandPlan(theme, plan, files) {
     if (!spec || used.has(id) || ![x,z,ry].every(Number.isFinite) || Math.abs(ry)>7 ||
         Math.abs(x)>6 || Math.abs(z)>5) throw Error('家具缺失或位置无效，请重新布置');
     const original=spec.x===x && spec.z===z && id===base;
-    if(!original && base!=='tv' && (snapped(x)!==x || snapped(z)!==z)) throw Error('请按网格摆放');
+    if(!original && !isWallMounted(base) && (snapped(x)!==x || snapped(z)!==z)) throw Error('请按网格摆放');
     used.add(id);
     result.push({...spec,id,x,z,ry,owner:id});
     if (base === 'desk') {
@@ -80,7 +90,7 @@ export function expandPlan(theme, plan, files) {
 const fit = {
   bed:[1.58,1.94], desk:[1.8,0.78], stool:[0.56,0.56], bookshelf:[1.43,0.31],
   table:[0.82,0.82], plant:[0.46,0.46], armchair:[1.03,0.96], cushion:[0.58,0.58],
-  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.77,0.64], tv:[2.3,0.06],
+  rug:[2.8,1.8], box:[1.05,0.86], floorLamp:[0.4,0.4], telescope:[0.48,0.63], recordPlayer:[0.77,0.64], tv:[2.3,0.06], window:[1.98,0.06],
 };
 function bounds(item) {
   const [w,h] = fit[item.type] || [item.size/2,item.size/2];
@@ -94,21 +104,21 @@ export function validatePlan(theme, plan, files) {
   for (const a of items.filter(changed)) {
     if (Math.abs(a.x)+a.w > 6.001 || Math.abs(a.z)+a.h > 5.001) throw Error(a.label+'超出地板了');
 
-    // The TV hangs on a wall: it must sit on one of the four wall lines and
-    // face the room interior, sliding along that wall only.
-    if (a.type==='tv') {
+    // Wall-mounted pieces hang on one of the four wall lines and face into
+    // the room, sliding along that wall only.
+    if (isWallMounted(a.type)) {
       const wall = tvWall(a.ry);
       const along = wall.axis==='z' ? a.x : a.z;
       const fixed = wall.axis==='z' ? a.z : a.x;
-      if (fixed !== wall.v || Math.abs(along) > wall.max)
-        throw Error('电视机只能挂在墙上，拖到墙边即可');
+      if (fixed !== wall.v || Math.abs(along) > wallAlongMax(a.type, wall))
+        throw Error(a.label+'只能挂在墙上，拖到墙边即可');
     }
 
     for (const b of items) {
-      // Rugs lie under furniture and the wall-mounted TV hangs above it, so
+      // Rugs lie under furniture and wall-mounted pieces hang above it, so
       // neither takes part in floor collision checks.
       if (b===a || (b.type==='rug') !== (a.type==='rug')) continue;
-      if (a.type==='tv' || b.type==='tv') continue;
+      if (isWallMounted(a.type) || isWallMounted(b.type)) continue;
       if (Math.abs(a.x-b.x)<a.w+b.w-0.01 && Math.abs(a.z-b.z)<a.h+b.h-0.01)
         throw Error(a.label+'和'+b.label+'挤在一起了');
     }

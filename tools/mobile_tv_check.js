@@ -202,7 +202,11 @@ async function main() {
 
     const tvPoint = await evalJs(desk, "return __scene.furnitureScreenPoint('tv', [0.9, 3.2, 0.03])");
     await evalJs(desk, "$('video-url').value = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'; $('video-name').value = '测试视频'; $('video-form').requestSubmit()");
-    await waitFor(desk, "__scene.getVideo().listLength === 1", "video added");
+    try { await waitFor(desk, "__scene.getVideo().listLength === 1", "video added", 30); }
+    catch (e) {
+      console.log("DIAG video:", await evalJs(desk, "return { feedback: $('video-feedback').textContent, note: $('video-note').textContent, state: __scene.getVideo() }"));
+      throw e;
+    }
     for (const t of ["mousePressed", "mouseReleased"]) {
       await desk.send("Input.dispatchMouseEvent", { type: t, x: tvPoint.x, y: tvPoint.y, button: "left", buttons: t === "mousePressed" ? 1 : 0, clickCount: 1 });
     }

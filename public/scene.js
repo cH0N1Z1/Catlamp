@@ -428,10 +428,12 @@ function drawArtTexture(ctx, w, h, kind, theme) {
 /* ------------------------------------------------------------------ */
 
 const canvas = document.getElementById('scene');
+const fgCanvas = document.getElementById('fg');
 const palettesEl = document.getElementById('palettes');
 const hintEl = document.getElementById('hint');
 
-let renderer, scene, camera, lighting;
+let renderer, fgRenderer, scene, camera, lighting;
+let fgClipPlane, fgActive = false, fgWasActive = false, shadowLights = [];
 const sky = createSky();
 let activeTheme = THEMES[0];
 let activeIndex = 0;
@@ -478,6 +480,8 @@ function resize() {
   // buffer. Relying on 100vw/100vh drifts on mobile browsers where 100vh
   // includes the URL bar, which stretched the DOM video overlay off the TV.
   renderer.setSize(w, h, true);
+  fgRenderer?.setPixelRatio(dpr);
+  fgRenderer?.setSize(w, h, true);
   const aspect = w / h;
   const baseH = 18.4;
   const baseW = 19.5;
@@ -684,8 +688,8 @@ function buildRoom(theme) {
   box(12.0, 0.32, 0.07, mats.trim, 0, 0.16, -4.975);
   box(0.07, 0.32, 10.0, mats.trim, -5.975, 0.16, 0);
 
-  /* window on whichever wall the theme asks for */
-  const win = theme.window || { wall: 'left', a: -2.55, y: 4.28, w: 2.75, h: 2.15 };
+  /* The window is now a furniture piece; its live sky texture is shared by
+     every window in the room and repainted as daylight changes. */
   const windowTex = canvasTexture(64, 48, () => {});
   const paint = (ctx, state) => {
     const original = theme.sky === 'dusk' || theme.sky === 'stars' ? 'garden' : theme.sky;
@@ -701,47 +705,6 @@ function buildRoom(theme) {
       pxDisc(ctx, 48, 12, 6, mixHex('#314A86','#6F6B94',state.gold));
     }
   };
-  const windowMat = new THREE.MeshBasicMaterial({ map: windowTex, toneMapped: false });
-  {
-    const { wall, a, y, w, h } = win;
-    const curtainH = h * 1.19;
-    const curtainY = y - 0.03;
-    const rodY = y + h / 2 + 1.28;
-    if (wall === 'left') {
-      plane(w, h, windowMat, -5.975, y, a, { ry: Math.PI / 2, cast: false });
-      box(0.12, 0.2, w + 0.36, mats.trim, -5.92, y + h / 2 + 0.10, a);
-      box(0.14, 0.24, w + 0.36, mats.trim, -5.9, y - h / 2 - 0.10, a);
-      box(0.12, h + 0.4, 0.18, mats.trim, -5.92, y, a - w / 2 - 0.28);
-      box(0.12, h + 0.4, 0.18, mats.trim, -5.92, y, a + w / 2 + 0.28);
-      box(0.08, h + 0.1, 0.08, mats.trimDark, -5.88, y, a);
-      box(0.08, 0.08, w + 0.1, mats.trimDark, -5.88, y, a);
-      cyl(0.06, 0.06, w + 1.0, 6, mats.woodDark, -5.7, rodY, a, { rx: Math.PI / 2 });
-      ball(0.1, 6, 4, mats.woodDark, -5.7, rodY, a - w / 2 - 0.5);
-      ball(0.1, 6, 4, mats.woodDark, -5.7, rodY, a + w / 2 + 0.5);
-      [a - w / 2 - 0.36, a + w / 2 + 0.36].forEach((center) => {
-        [-0.23, 0, 0.23].forEach((d, i) => {
-          box(0.07, curtainH, 0.18, i % 2 ? mats.curtainFold : mats.curtain, -5.72, curtainY, center + d);
-        });
-      });
-    } else {
-      plane(w, h, windowMat, a, y, -4.975, { cast: false });
-      box(w + 0.36, 0.2, 0.12, mats.trim, a, y + h / 2 + 0.10, -5.0);
-      box(w + 0.36, 0.24, 0.14, mats.trim, a, y - h / 2 - 0.10, -5.0);
-      box(0.18, h + 0.4, 0.12, mats.trim, a - w / 2 - 0.28, y, -4.98);
-      box(0.18, h + 0.4, 0.12, mats.trim, a + w / 2 + 0.28, y, -4.98);
-      box(0.08, h + 0.1, 0.08, mats.trimDark, a, y, -4.94);
-      box(w + 0.1, 0.08, 0.08, mats.trimDark, a, y, -4.94);
-      cyl(0.06, 0.06, w + 1.0, 6, mats.woodDark, a, rodY, -4.72, { rz: Math.PI / 2 });
-      ball(0.1, 6, 4, mats.woodDark, a - w / 2 - 0.5, rodY, -4.72);
-      ball(0.1, 6, 4, mats.woodDark, a + w / 2 + 0.5, rodY, -4.72);
-      [a - w / 2 - 0.36, a + w / 2 + 0.36].forEach((center) => {
-        [-0.23, 0, 0.23].forEach((d, i) => {
-          box(0.18, curtainH, 0.07, i % 2 ? mats.curtainFold : mats.curtain, center + d, curtainY, -4.72);
-        });
-      });
-    }
-  }
-
   /* framed wall art, per theme, on whichever wall it asks for (plus optional notes) */
   const art = theme.art || { kind: 'heart', wall: 'back', a: 0.3, y: 4.62, w: 1.7, h: 1.38, notes: true };
   const artTex = canvasTexture(40, 36, (ctx, w, h) => drawArtTexture(ctx, w, h, art.kind, theme));
@@ -794,9 +757,10 @@ function buildRoom(theme) {
   /* furniture is built by its own module and only placed here */
   surfaces={theme,mats,floorMat,style:finish()};
   applyDecor(sharedDecor||savedDecor(theme.id));
-  furniture = buildFurniture(scene, theme, layout(theme.id,sharedPlan));
+  furniture = buildFurniture(scene, theme, layout(theme.id,sharedPlan), windowTex);
   furniture.setPlayerPlaying?.(!!roomState?.music?.playing);
   lighting = { hemi, sun, warm, fill, windowTex, paint, artMat, furniture };
+  collectShadowLights();
   sky.sync(new Date(), theme, lighting);
   rebuildNavigation();
 
@@ -1306,55 +1270,42 @@ function launchSkyFireworkAt(cx, cy) {
 
 const tvCorner = new THREE.Vector3();
 const tvCamPos = new THREE.Vector3();
-const tvRay = new THREE.Raycaster();
-const tvDir = new THREE.Vector3();
-const tvSample = new THREE.Vector3();
-const tvOrigin = new THREE.Vector3();
+const tvNormal = new THREE.Vector3();
+const tvCenter = new THREE.Vector3();
 
-function tvHull(points) {
-  const pts = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower = [], upper = [];
-  for (const p of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const p = pts[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  lower.pop(); upper.pop();
-  return lower.concat(upper);
+function hideTvOverlay() {
+  fgActive = false;
+  videoCtl?.placeScreen(null, false);
 }
 
-/* Project the TV screen's 3D quad into viewport pixels for the DOM overlay,
-   and clip away any part hidden behind 3D furniture (DOM layers cannot be
-   depth-tested by WebGL, so the clip polygon restores correct occlusion). */
+/* Project the TV quad for the DOM overlay and set a world-space clipping
+   plane at the glass. The transparent #fg WebGL layer above the iframe
+   redraws only geometry on the camera side of that plane, so walls, trim,
+   curtains, furniture and pets occlude the video pixel-by-pixel instead of
+   disappearing behind a foreign DOM compositor layer. */
 function updateTvScreen() {
-  if (!videoCtl || !furniture) return;
+  if (!videoCtl || !furniture) { fgActive = false; return; }
   const corners = furniture.getScreenCorners?.('tv');
-  if (!corners) { videoCtl.placeScreen(null, false); return; }
+  if (!corners) { hideTvOverlay(); return; }
   const [c0, c1, c2, c3] = corners;
-  // normal = (BL - TL) x (TR - TL); only show the overlay from the front
+  // normal = (BL - TL) x (TR - TL), pointing out of the glass into the room.
   const ax = c3.x - c0.x, ay = c3.y - c0.y, az = c3.z - c0.z;
   const bx = c1.x - c0.x, by = c1.y - c0.y, bz = c1.z - c0.z;
-  const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+  tvNormal.set(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+  if (tvNormal.lengthSq() < 1e-8) { hideTvOverlay(); return; }
+  tvNormal.normalize();
+  tvCenter.set((c0.x + c2.x) / 2, (c0.y + c2.y) / 2, (c0.z + c2.z) / 2);
   camera.getWorldPosition(tvCamPos);
-  const facing = nx * (tvCamPos.x - (c0.x + c2.x) / 2)
-    + ny * (tvCamPos.y - (c0.y + c2.y) / 2)
-    + nz * (tvCamPos.z - (c0.z + c2.z) / 2);
-  if (facing <= 0.02) { videoCtl.placeScreen(null, false); return; }
+  if (tvNormal.dot(tvCamPos.sub(tvCenter)) <= 0.02) { hideTvOverlay(); return; }
   const rect = canvas.getBoundingClientRect();
   const pts = [];
   for (const c of corners) {
     tvCorner.copy(c).project(camera);
-    // Off-screen or wildly out-of-range corners mean the camera is at a
-    // pathological angle; hide the overlay rather than project a huge
-    // distorted rectangle across the room.
+    // Off-screen or wildly out-of-range corners mean a pathological angle;
+    // hide the overlay rather than stretch a huge rectangle across the room.
     if (tvCorner.z < -1 || tvCorner.z > 1
       || Math.abs(tvCorner.x) > 1.35 || Math.abs(tvCorner.y) > 1.35) {
-      videoCtl.placeScreen(null, false);
+      hideTvOverlay();
       return;
     }
     pts.push({
@@ -1362,39 +1313,26 @@ function updateTvScreen() {
       y: rect.top + ((1 - tvCorner.y) / 2) * rect.height,
     });
   }
+  fgClipPlane?.setFromNormalAndCoplanarPoint(tvNormal, tvCenter);
+  fgActive = !!fgClipPlane;
+  videoCtl.placeScreen(pts, true, pts);
+}
 
-  // 3x3 visibility probe: raycast from the orthographic camera toward each
-  // sample point against opaque furniture, then clip the DOM layer to the
-  // visible cells so nothing bleeds through a bookshelf or chair.
-  camera.getWorldDirection(tvDir);
-  const occluders = furniture.occluders?.() || [];
-  const clipPts = [];
-  let allVisible = true;
-  const uv = [1 / 6, 1 / 2, 5 / 6];
-  for (const u of uv) for (const v of uv) {
-    // corners order: TL, TR, BR, BL
-    tvSample.set(
-      (1 - u) * (1 - v) * corners[0].x + u * (1 - v) * corners[1].x + u * v * corners[2].x + (1 - u) * v * corners[3].x,
-      (1 - u) * (1 - v) * corners[0].y + u * (1 - v) * corners[1].y + u * v * corners[2].y + (1 - u) * v * corners[3].y,
-      (1 - u) * (1 - v) * corners[0].z + u * (1 - v) * corners[1].z + u * v * corners[2].z + (1 - u) * v * corners[3].z,
-    );
-    tvOrigin.copy(tvSample).addScaledVector(tvDir, -40);
-    tvRay.set(tvOrigin, tvDir);
-    tvRay.near = 0;
-    tvRay.far = 39.94;
-    const blocked = occluders.length && tvRay.intersectObjects(occluders, false).length > 0;
-    if (blocked) { allVisible = false; continue; }
-    const du = 1 / 6, dv = 1 / 6;
-    for (const su of [u - du, u + du]) for (const sv of [v - dv, v + dv]) {
-      const cu = Math.max(0, Math.min(1, su)), cv = Math.max(0, Math.min(1, sv));
-      clipPts.push({
-        x: (1 - cu) * (1 - cv) * pts[0].x + cu * (1 - cv) * pts[1].x + cu * cv * pts[2].x + (1 - cu) * cv * pts[3].x,
-        y: (1 - cu) * (1 - cv) * pts[0].y + cu * (1 - cv) * pts[1].y + cu * cv * pts[2].y + (1 - cu) * cv * pts[3].y,
-      });
-    }
+/* Each WebGL context owns its own shadow render target. Swap the light's
+   shadow.map pointer before rendering on the foreground context so neither
+   renderer ever binds a texture from the other context. */
+const shadowMaps = new WeakMap();
+function swapShadowMaps(foreground) {
+  for (const light of shadowLights) {
+    let pair = shadowMaps.get(light);
+    if (!pair) { pair = { bg: light.shadow.map, fg: null }; shadowMaps.set(light, pair); }
+    if (foreground) { pair.bg = light.shadow.map; light.shadow.map = pair.fg; }
+    else { pair.fg = light.shadow.map; light.shadow.map = pair.bg; }
   }
-  if (!clipPts.length) { videoCtl.placeScreen(null, false); return; }
-  videoCtl.placeScreen(pts, true, allVisible ? pts : tvHull(clipPts));
+}
+function collectShadowLights() {
+  shadowLights = [];
+  scene?.traverse((o) => { if (o.isLight && o.castShadow && o.shadow) shadowLights.push(o); });
 }
 
 function toggleMusicByPlayer() {
@@ -1952,6 +1890,19 @@ function init() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
 
+  // Transparent foreground layer above the DOM video iframe: same lighting and
+  // shadows as the main pass, clipped to everything in front of the TV glass.
+  fgRenderer = new THREE.WebGLRenderer({ canvas: fgCanvas, antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+  fgRenderer.setPixelRatio(Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
+  fgRenderer.autoClear = false;
+  fgRenderer.shadowMap.enabled = true;
+  fgRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  fgRenderer.toneMapping = THREE.NoToneMapping;
+  fgRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  fgRenderer.setClearColor(0x000000, 0);
+  fgClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  fgRenderer.clippingPlanes = [fgClipPlane];
+
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 140);
 
@@ -2017,7 +1968,7 @@ function init() {
         else updatePositions(furniture,entries);
       } else {
         const old=furniture;
-        furniture=buildFurniture(scene,activeTheme,entries);
+        furniture=buildFurniture(scene,activeTheme,entries,lighting?.windowTex);
         transition=transitionItems(old,furniture);
         if(!transition(performance.now()))transition=null;
       }
@@ -2201,6 +2152,19 @@ function init() {
       outline?.update();
       renderer.render(scene, camera);
       updateTvScreen();
+      if (fgRenderer) {
+        const drawFg = fgActive && !document.body.classList.contains('tv-expanded');
+        if (drawFg) {
+          swapShadowMaps(true);
+          fgRenderer.clear();
+          fgRenderer.render(scene, camera);
+          swapShadowMaps(false);
+          fgWasActive = true;
+        } else if (fgWasActive) {
+          fgRenderer.clear();
+          fgWasActive = false;
+        }
+      }
       dirty = false;
     }
   });
@@ -2444,6 +2408,16 @@ window.__scene = {
   setFurniturePosition(id, x, z, ry = 0) {
     if (furniture?.setPosition(id, x, z, ry)) rebuildNavigation();
     dirty = true;
+  },
+  getFgLayer() {
+    return {
+      active: fgActive,
+      drawn: fgWasActive,
+      canvas: fgCanvas ? [fgCanvas.width, fgCanvas.height] : null,
+      planeNormal: fgClipPlane ? fgClipPlane.normal.toArray() : null,
+      planeConstant: fgClipPlane ? fgClipPlane.constant : null,
+      shadowLights: shadowLights.length,
+    };
   },
   get renderer() { return renderer; },
 };
